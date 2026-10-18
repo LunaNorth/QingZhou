@@ -1,0 +1,43 @@
+{
+    "name": "QingYuan",
+    "author": "LunaNorth",
+    "url": "https://github.com/LunaNorth/QingZhou",
+    "version": "1.3.0",
+    "minAppVersion": "3.3.3",
+    "kernels": [
+        "all"
+    ],
+    "backends": [
+        "all"
+    ],
+    "frontends": [
+        "all"
+    ],
+    "disabledInPublish": true,
+    "displayName": {
+        "default": "QingZhou",
+        "zh_CN": "轻舟"
+    },
+    "description": {
+        "default": "Publish SiYuan documents to Cnblogs or a local Hexo blog — images, front matter and deploy handled.",
+        "zh_CN": "把思源文档发布到博客园或本地 Hexo 博客,图片、front-matter 与部署一并处理。"
+    },
+    "readme": {
+        "default": "README.md",
+        "zh_CN": "README.md"
+    },
+    "icon": "icon.png",
+    "preview": "preview.png",
+    "keywords": [
+        "博客园",
+        "cnblogs",
+        "hexo",
+        "发布",
+        "publish",
+        "markdown",
+        "图床"
+    ],
+    "funding": {
+        "custom": []
+    }
+}

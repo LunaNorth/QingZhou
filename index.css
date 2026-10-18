@@ -1,0 +1,3114 @@
+/* ============================================================
+ * Lightgarden —— 博客园发布中心样式
+ *
+ * 规约:
+ *   1. 类名与自定义变量一律以 Lightgarden / --Lightgarden 开头;
+ *   2. 颜色尽量走思源全局变量(--b3-*),自动跟随明暗主题与配色方案;
+ *   3. 图标全部使用思源内置图标集(sprite symbol,stroke 风格),
+ *      通过 <use xlink:href="#iconXxx"> 引用,颜色跟随 currentColor;
+ *      唯一的例外是品牌小芽(iconLightgarden,fill 风格)。
+ *
+ * 视觉体系(管理台风格):
+ *   内容区素底,信息全部装进「描边浮起卡片」;
+ *   发布视图顶部是一排 Qexo 式统计卡(标签 + 大数字 + 圆形图标),
+ *   三个视图都不再设顶部页头,直接从内容卡片开始;
+ *   按钮统一胶囊形,标签走多色软色系(标签云质感),
+ *   发布日志做成终端控制台,高级选项里是分段胶囊。
+ *   悬停反馈只改颜色 / 背景 / 边框,无位移无缩放。
+ * ============================================================ */
+
+.LightgardenTab {
+  /* 设计变量 */
+  --Lightgarden-card-bg: color-mix(in srgb, var(--b3-theme-surface) 82%, var(--b3-theme-background));
+  --Lightgarden-card-border: color-mix(in srgb, var(--b3-border-color) 75%, transparent);
+  --Lightgarden-inset-bg: color-mix(in srgb, var(--b3-border-color) 13%, var(--b3-theme-background));
+  --Lightgarden-tint: color-mix(in srgb, var(--b3-theme-primary) 12%, transparent);
+  --Lightgarden-radius: 12px;
+  /* 标签云五色:与主题背景混色,明暗都可读 */
+  --Lightgarden-c1: #34c77b; /* 绿 */
+  --Lightgarden-c2: #8e6cf0; /* 紫 */
+  --Lightgarden-c3: #4aa3f0; /* 蓝 */
+  --Lightgarden-c4: #f0924a; /* 橙 */
+  --Lightgarden-c5: #ef6ca0; /* 粉 */
+
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  color: var(--b3-theme-on-background);
+  background: var(--b3-theme-background);
+}
+
+/* ============================================================
+ * 左侧图标栏(保持原样,不参与本次重构)
+ * ============================================================ */
+
+.LightgardenSidebar {
+  box-sizing: border-box;   /* 必须:height:100% 要含住上下 28px 内边距,否则底部设置项会被裁掉 */
+  width: 70px;
+  flex: none;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 8px 0 20px;
+  background: var(--b3-theme-background);
+  border-right: 1px solid color-mix(in srgb, var(--b3-border-color) 60%, transparent);
+}
+
+/* 头像:40x40 圆角方块;未连接 / 无头像时显示默认渐变图 */
+.LightgardenSidebar__avatar {
+  width: 40px;
+  height: 40px;
+  flex: none;
+  margin-bottom: 20px;
+  border-radius: 6px;
+  overflow: hidden;
+  cursor: pointer;
+  user-select: none;
+  box-shadow: var(--b3-point-shadow);
+  background: linear-gradient(135deg, var(--b3-theme-primary) 0%, var(--b3-theme-secondary) 100%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.LightgardenSidebar__avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  background: var(--b3-theme-surface);
+}
+
+/* 中部图标组 */
+.LightgardenSidebar__nav {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 20px;
+}
+
+/* 底部图标组:自动推到底 */
+.LightgardenSidebar__bottom {
+  margin-top: auto;
+  margin-bottom: 12px;
+  padding: 10px 0;
+  display: flex;
+  justify-content: center;
+  flex: none;
+}
+
+/* 图标项:44x44 透明底,圆角 8px。
+   悬停与选中都只改颜色 / 背景,不做位移或缩放 */
+.LightgardenNav__item {
+  width: 44px;
+  height: 44px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  padding: 0;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--b3-theme-on-surface);
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.LightgardenNav__item:hover {
+  background: var(--b3-theme-background-light, var(--b3-list-hover));
+  color: var(--b3-theme-on-background);
+}
+
+.LightgardenNav__item--active {
+  background: var(--b3-theme-primary-lightest, var(--Lightgarden-tint));
+  color: var(--b3-theme-primary);
+}
+
+.LightgardenNav__item--active:hover {
+  background: var(--b3-theme-primary-lightest, var(--Lightgarden-tint));
+  color: var(--b3-theme-primary);
+}
+
+/* 图标包裹层:21x21,内层 svg 撑满(两层写法是为了压过文件末尾的 .LightgardenIcon) */
+.LightgardenNav__icon {
+  width: 21px;
+  height: 21px;
+  font-size: 21px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.LightgardenNav__icon > svg {
+  width: 100%;
+  height: 100%;
+  flex: none;
+}
+
+/* PAT 未配置时,设置项右上角一枚小红点提醒 */
+.LightgardenNav__item--warn::after {
+  content: "";
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--b3-theme-error);
+}
+
+/* ============================================================
+ * 主体:左侧图标栏 + 右内容
+ * ============================================================ */
+
+.LightgardenTab__body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.LightgardenMain {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  padding: 26px 30px 48px;
+}
+
+.LightgardenView {
+  max-width: 1060px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+/* ============================================================
+ * 滚动条:消掉宿主标签容器与内层内容区的「双层滚动条」
+ *
+ * 成因(2026-10 实测复现):
+ *   思源把标签内容挂在 <div class="layout-tab-container fn__flex-1"> 下,
+ *   而 .fn__flex-1 自带 overflow:auto —— 宿主容器本身就是一层滚动区;
+ *   插件根容器 .LightgardenTab 里面的 .LightgardenMain 又是一层 overflow:auto。
+ *   两层贴在一起,就出现两条相邻的竖滚动条(实测间隔正好 10px = 一条滚动条宽)。
+ *
+ * 做法:
+ *   ① 让承载本插件的标签容器不再滚动(插件内部已有 .LightgardenMain 这一层);
+ *   ② 插件根容器显式锁死 overflow,防止宿主的 .fn__flex-1(同权重)在某些主题下反压。
+ * 两条都用 !important + 高权重,避免被宿主 / 主题样式盖掉。
+ * ============================================================ */
+
+.layout-tab-container:has(> .LightgardenTab) {
+  overflow: hidden !important;
+}
+
+.LightgardenTab.fn__flex-1 {
+  overflow: hidden !important;
+  min-height: 0 !important;
+}
+
+/* ============================================================
+ * 卡片分区
+ * 边框与底色对齐轻语的「统计视图」:
+ *   底色 = --b3-theme-background(与页面同色,只靠描边分层)
+ *   边框 = color-mix(--b3-border-color 60%, transparent)
+ *   圆角 8px、无阴影。三个视图共用,视觉统一。
+ * ============================================================ */
+
+.LightgardenSection {
+  padding: 16px 18px 18px;
+  border-radius: 8px;
+  background: var(--b3-theme-background);
+  border: 1px solid color-mix(in srgb, var(--b3-border-color) 60%, transparent);
+  box-shadow: none;
+}
+
+.LightgardenSection__title {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: calc(var(--b3-font-size) + 2px);
+  font-weight: 600;
+  margin-bottom: 14px;
+  letter-spacing: 0.3px;
+}
+
+.LightgardenSection__title .LightgardenIcon {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  color: var(--b3-theme-on-surface-light);
+}
+
+/* ============================================================
+ * 后台式数据表格(博文管理 / 发布清单)
+ * 视觉对齐轻语的「表格视图」:
+ *   容器无壳、无圆角、无底色(表格自己撑开);
+ *   表头不带灰条,只留一条下边框;行与行之间同样只用下边框分隔;
+ *   悬停铺 --b3-list-hover(不是主色淡彩,更安静)。
+ * ============================================================ */
+
+.LightgardenTableScroll {
+  overflow-x: auto;
+  background: var(--b3-theme-background);
+}
+
+.LightgardenTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--b3-font-size);
+  background: var(--b3-theme-background);
+}
+
+.LightgardenTable th {
+  text-align: left;
+  padding: 10px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+  color: var(--b3-theme-on-surface);
+  white-space: nowrap;
+  background: var(--b3-theme-background);
+  border-bottom: 1px solid var(--b3-border-color);
+}
+
+.LightgardenTable td {
+  padding: 10px 12px;
+  vertical-align: middle;
+  border-bottom: 1px solid var(--b3-border-color);
+}
+
+.LightgardenTable tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.LightgardenTable tbody tr:hover td {
+  background: var(--b3-list-hover);
+}
+
+.LightgardenTable__title {
+  font-weight: 500;
+  line-height: 1.5;
+  word-break: break-all;
+}
+
+.LightgardenTable__sub {
+  margin-top: 2px;
+  font-size: calc(var(--b3-font-size) - 1px);
+  color: var(--b3-theme-on-surface);
+  opacity: 0.6;
+  line-height: 1.5;
+  word-break: break-all;
+}
+
+.LightgardenTable__nowrap {
+  white-space: nowrap;
+  font-size: calc(var(--b3-font-size) - 1px);
+}
+
+.LightgardenTable__act {
+  text-align: right;
+}
+
+.LightgardenTable__act .LightgardenBtn + .LightgardenBtn {
+  margin-left: 6px;
+}
+
+
+/* 注:折叠区块的样式(.LightgardenSection--fold / __note / __caret)已随
+   设置页改版删除 —— 现在是「左菜单 + 右分类」,点菜单即展开,不必再折一层;
+   发布弹窗里的「高级选项」走它自己的 .LightgardenAdvBox。 */
+
+/* —— 开关:32×18,圆球 14、位移 14(与轻语同一套数值) —— */
+
+.LightgardenSwitch {
+  position: relative;
+  display: inline-block;
+  width: 32px;
+  height: 18px;
+  flex: none;
+}
+
+/* 原生复选藏起来,但锁死几何:主题对 input[type=checkbox] 的
+   width / height / appearance 覆盖会把藏起来的框重新画出来,顶在滑块上 */
+.LightgardenSwitch input {
+  position: absolute;
+  width: 0 !important;
+  height: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: none !important;
+  opacity: 0 !important;
+  appearance: none !important;
+  -webkit-appearance: none !important;
+  pointer-events: none;
+}
+
+.LightgardenSwitch__slider {
+  position: absolute;
+  inset: 0;
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--b3-border-color) 80%, var(--b3-theme-on-surface-light, #999));
+  transition: background 0.2s ease;
+}
+
+.LightgardenSwitch__slider::before {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1.5px 3px rgba(0, 0, 0, 0.25), 0 0 0 0.5px rgba(0, 0, 0, 0.04);
+  transition: transform 0.22s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.LightgardenSwitch input:checked + .LightgardenSwitch__slider {
+  background: var(--b3-theme-primary, #5b8def);
+}
+
+.LightgardenSwitch input:checked + .LightgardenSwitch__slider::before {
+  transform: translateX(14px);
+}
+
+/* input 被 opacity:0 藏了,键盘焦点环只能画在滑块上 */
+.LightgardenSwitch input:focus-visible + .LightgardenSwitch__slider {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--b3-theme-primary) 25%, transparent);
+}
+
+/* ============================================================
+ * 行与表单
+ * ============================================================ */
+
+.LightgardenRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.LightgardenRow:last-child {
+  margin-bottom: 0;
+}
+
+.LightgardenRow--tight {
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.LightgardenRow--wrap {
+  flex-wrap: wrap;
+}
+
+.LightgardenRow__spring {
+  flex: 1;
+}
+
+.LightgardenField {
+  margin-bottom: 14px;
+}
+
+.LightgardenField:last-child {
+  margin-bottom: 0;
+}
+
+.LightgardenField__label {
+  display: block;
+  font-weight: 500;
+  margin-bottom: 6px;
+  font-size: calc(var(--b3-font-size) - 1px);
+  letter-spacing: 0.2px;
+  color: var(--b3-theme-on-surface);
+}
+
+.LightgardenField__hint {
+  font-size: calc(var(--b3-font-size) - 1px);
+  color: var(--b3-theme-on-surface);
+  opacity: 0.65;
+  line-height: 1.7;
+}
+
+.LightgardenField__hint--gap {
+  margin-bottom: 12px;
+}
+
+.LightgardenInput,
+.LightgardenTextarea {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 7px 12px;
+  border: 1px solid var(--b3-border-color);
+  border-radius: 10px;
+  background: var(--Lightgarden-inset-bg);
+  color: var(--b3-theme-on-background);
+  font-size: var(--b3-font-size);
+  font-family: inherit;
+  line-height: 1.6;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+}
+
+.LightgardenTextarea {
+  resize: vertical;
+  min-height: 56px;
+}
+
+.LightgardenInput:focus,
+.LightgardenTextarea:focus {
+  outline: none;
+  border-color: var(--b3-theme-primary);
+  background: var(--b3-theme-background);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--b3-theme-primary) 15%, transparent);
+}
+
+.LightgardenInput--grow {
+  flex: 1;
+  width: auto;
+  min-width: 0;
+}
+
+/* 访问密码:定宽,和 Slug 同行 */
+.LightgardenInput--pwd {
+  flex: none;
+  width: 210px;
+}
+
+/* 搜索框:与轻语表格视图的搜索框同一套(1px 40% 描边 + 8px 圆角),图标嵌在输入框内 */
+.LightgardenSearch {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  height: 32px;
+}
+
+.LightgardenSearch__icon {
+  position: absolute;
+  left: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 15px;
+  height: 15px;
+  color: var(--b3-theme-on-surface-light);
+  pointer-events: none;
+}
+
+.LightgardenSearch .LightgardenInput {
+  padding-left: 32px;
+  border-radius: 8px;
+  border-color: color-mix(in srgb, var(--b3-border-color) 40%, transparent);
+}
+
+.LightgardenSearch .LightgardenInput:focus {
+  border-color: var(--b3-theme-primary);
+}
+
+/* 弹窗里的输入控件统一到 8px 圆角,和表格 / 卡片的圆角语言对齐 */
+.LightgardenModal .LightgardenInput,
+.LightgardenModal .LightgardenTextarea {
+  border-radius: 8px;
+}
+
+/* 复选 */
+.LightgardenCheck {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: calc(var(--b3-font-size) - 1px);
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+  padding: 3px 0;
+}
+
+.LightgardenCheck input {
+  accent-color: var(--b3-theme-primary);
+  cursor: pointer;
+}
+
+/* ============================================================
+ * 按钮
+ * 圆角 6px,和表格里的行内小按钮 / 轻语表格视图的批量按钮同一套;
+ * 主按钮走纯色主色底,不用渐变、不投投影 —— 与发布视图的平卡片一致。
+ * ============================================================ */
+
+.LightgardenBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 14px;
+  border: 1px solid var(--b3-border-color);
+  border-radius: 6px;
+  background: var(--Lightgarden-card-bg);
+  color: var(--b3-theme-on-background);
+  font-size: var(--b3-font-size);
+  font-family: inherit;
+  cursor: pointer;
+  text-decoration: none;
+  white-space: nowrap;
+  user-select: none;
+  transition: background 0.15s ease, border-color 0.15s ease,
+    color 0.15s ease, opacity 0.15s ease;
+}
+
+.LightgardenBtn:hover {
+  background: var(--b3-list-hover);
+  border-color: color-mix(in srgb, var(--b3-theme-primary) 35%, var(--b3-border-color));
+}
+
+.LightgardenBtn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.LightgardenBtn .LightgardenIcon {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+
+.LightgardenBtn--primary {
+  background: var(--b3-theme-primary);
+  border-color: var(--b3-theme-primary);
+  color: var(--b3-theme-primary-text, #fff);
+  font-weight: 500;
+  box-shadow: none;
+}
+
+.LightgardenBtn--primary:hover:not(:disabled) {
+  background: var(--b3-theme-primary);
+  border-color: var(--b3-theme-primary);
+  color: var(--b3-theme-primary-text, #fff);
+  opacity: 0.88;
+}
+
+.LightgardenBtn--big {
+  height: 36px;
+  padding: 0 20px;
+  font-size: calc(var(--b3-font-size) + 1px);
+}
+
+.LightgardenBtn--ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--b3-theme-on-surface);
+}
+
+.LightgardenBtn--ghost:hover {
+  background: var(--b3-list-hover);
+  border-color: transparent;
+  color: var(--b3-theme-on-background);
+}
+
+.LightgardenBtn--danger {
+  color: var(--b3-theme-error);
+  border-color: transparent;
+  background: transparent;
+}
+
+.LightgardenBtn--danger:hover {
+  background: color-mix(in srgb, var(--b3-theme-error) 10%, transparent);
+  border-color: color-mix(in srgb, var(--b3-theme-error) 30%, transparent);
+}
+
+.LightgardenBtn--small {
+  height: 26px;
+  padding: 0 11px;
+  font-size: calc(var(--b3-font-size) - 1px);
+}
+
+/* ============================================================
+ * 分类芯片:标签云质感(五色轮换)
+ * ============================================================ */
+
+.LightgardenChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* 标签建议区与输入框之间留一点距离 */
+.LightgardenChips--gap {
+  margin-top: 8px;
+}
+
+.LightgardenChips__chip--mini {
+  padding: 2px 10px;
+  font-size: calc(var(--b3-font-size) - 2px);
+}
+
+.LightgardenChips__chip {
+  padding: 4px 13px;
+  border: 1px solid var(--b3-border-color);
+  border-radius: 8px;
+  background: var(--Lightgarden-inset-bg);
+  font-size: calc(var(--b3-font-size) - 1px);
+  cursor: pointer;
+  user-select: none;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.LightgardenChips__chip:hover {
+  background: var(--b3-list-hover);
+}
+
+/* 五色轮换:背景与文字都跟主题混色,明暗主题都可读 */
+.LightgardenChips__chip:nth-child(5n+1) {
+  background: color-mix(in srgb, var(--Lightgarden-c1) 14%, var(--b3-theme-background));
+  border-color: color-mix(in srgb, var(--Lightgarden-c1) 32%, transparent);
+  color: color-mix(in srgb, var(--Lightgarden-c1) 62%, var(--b3-theme-on-background));
+}
+
+.LightgardenChips__chip:nth-child(5n+2) {
+  background: color-mix(in srgb, var(--Lightgarden-c2) 14%, var(--b3-theme-background));
+  border-color: color-mix(in srgb, var(--Lightgarden-c2) 32%, transparent);
+  color: color-mix(in srgb, var(--Lightgarden-c2) 62%, var(--b3-theme-on-background));
+}
+
+.LightgardenChips__chip:nth-child(5n+3) {
+  background: color-mix(in srgb, var(--Lightgarden-c3) 14%, var(--b3-theme-background));
+  border-color: color-mix(in srgb, var(--Lightgarden-c3) 32%, transparent);
+  color: color-mix(in srgb, var(--Lightgarden-c3) 62%, var(--b3-theme-on-background));
+}
+
+.LightgardenChips__chip:nth-child(5n+4) {
+  background: color-mix(in srgb, var(--Lightgarden-c4) 15%, var(--b3-theme-background));
+  border-color: color-mix(in srgb, var(--Lightgarden-c4) 32%, transparent);
+  color: color-mix(in srgb, var(--Lightgarden-c4) 62%, var(--b3-theme-on-background));
+}
+
+.LightgardenChips__chip:nth-child(5n+5) {
+  background: color-mix(in srgb, var(--Lightgarden-c5) 14%, var(--b3-theme-background));
+  border-color: color-mix(in srgb, var(--Lightgarden-c5) 32%, transparent);
+  color: color-mix(in srgb, var(--Lightgarden-c5) 62%, var(--b3-theme-on-background));
+}
+
+/* 选中态:同色系加深, weight 拉住视觉 */
+.LightgardenChips__chip--on,
+.LightgardenChips__chip--on:nth-child(5n+1),
+.LightgardenChips__chip--on:nth-child(5n+2),
+.LightgardenChips__chip--on:nth-child(5n+3),
+.LightgardenChips__chip--on:nth-child(5n+4),
+.LightgardenChips__chip--on:nth-child(5n+5) {
+  background: var(--Lightgarden-tint);
+  border-color: var(--b3-theme-primary);
+  color: var(--b3-theme-primary);
+  font-weight: 600;
+}
+
+/* ============================================================
+ * 文档选择列表
+ * 发布视图已改成表格(见 .LightgardenDocTable*),旧的行式列表样式删除。
+ * ============================================================ */
+
+/* ============================================================
+ * 关联提示条
+ * ============================================================ */
+
+.LightgardenMappingTip {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 9px 13px;
+  border-radius: 10px;
+  background: var(--Lightgarden-tint);
+  border: 1px solid color-mix(in srgb, var(--b3-theme-primary) 22%, transparent);
+  font-size: calc(var(--b3-font-size) - 1px);
+  line-height: 1.7;
+}
+
+.LightgardenMappingTip__icon {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  transform: translateY(2px);
+  color: var(--b3-theme-primary);
+}
+
+/* ============================================================
+ * 验证结果提示(设置页)
+ * ============================================================ */
+
+.LightgardenVerifyTip {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 10px 13px;
+  border-radius: 10px;
+  font-size: calc(var(--b3-font-size) - 1px);
+  line-height: 1.8;
+}
+
+.LightgardenVerifyTip .LightgardenIcon {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  transform: translateY(2px);
+}
+
+.LightgardenVerifyTip--err {
+  background: color-mix(in srgb, var(--b3-theme-error) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--b3-theme-error) 28%, transparent);
+}
+
+.LightgardenVerifyTip--err .LightgardenIcon {
+  color: var(--b3-theme-error);
+}
+
+.LightgardenVerifyTip--ok {
+  background: var(--Lightgarden-tint);
+  border: 1px solid color-mix(in srgb, var(--b3-theme-primary) 22%, transparent);
+}
+
+.LightgardenVerifyTip--ok .LightgardenIcon {
+  color: var(--b3-theme-primary);
+}
+
+/* ============================================================
+ * 发布日志
+ * ============================================================ */
+
+.LightgardenLog {
+  margin-top: 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--Lightgarden-inset-bg);
+  border: 1px solid color-mix(in srgb, var(--b3-border-color) 50%, transparent);
+  font-family: var(--b3-font-mono, ui-monospace, monospace);
+  font-size: calc(var(--b3-font-size) - 1px);
+  line-height: 1.9;
+  max-height: 216px;
+  overflow: auto;
+}
+
+/* 空日志时的占位文案,有日志后随内容自动消失 */
+.LightgardenLog:empty::before {
+  content: "暂无日志";
+  display: block;
+  text-align: center;
+  font-family: var(--b3-font-family, inherit);
+  color: var(--b3-theme-on-surface);
+  opacity: 0.45;
+}
+
+.LightgardenLog__line {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  word-break: break-all;
+}
+
+.LightgardenLog__icon {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  transform: translateY(1px);
+  color: var(--b3-theme-on-surface);
+  opacity: 0.45;
+}
+
+.LightgardenLog__line--ok {
+  color: var(--b3-theme-primary);
+}
+
+.LightgardenLog__line--ok .LightgardenLog__icon {
+  color: var(--b3-theme-primary);
+  opacity: 1;
+}
+
+.LightgardenLog__line--warn {
+  color: var(--b3-theme-warning, #d8a104);
+}
+
+.LightgardenLog__line--warn .LightgardenLog__icon {
+  color: var(--b3-theme-warning, #d8a104);
+  opacity: 1;
+}
+
+.LightgardenLog__line--err {
+  color: var(--b3-theme-error);
+}
+
+.LightgardenLog__line--err .LightgardenLog__icon {
+  color: var(--b3-theme-error);
+  opacity: 1;
+}
+
+/* ============================================================
+ * 徽标
+ * ============================================================ */
+
+.LightgardenBadge {
+  display: inline-block;
+  margin-left: 7px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: calc(var(--b3-font-size) - 2px);
+  font-weight: 400;
+  vertical-align: 1px;
+}
+
+.LightgardenBadge--draft {
+  background: color-mix(in srgb, var(--b3-theme-warning, #d8a104) 16%, transparent);
+  color: var(--b3-theme-warning, #d8a104);
+}
+
+.LightgardenBadge--warn {
+  background: color-mix(in srgb, var(--b3-theme-error) 13%, transparent);
+  color: var(--b3-theme-error);
+}
+
+/* ============================================================
+ * 链接(文本 + 小链形图标)
+ * ============================================================ */
+
+.LightgardenLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--b3-theme-primary);
+  text-decoration: none;
+  white-space: nowrap;
+  transition: opacity 0.15s ease;
+}
+
+.LightgardenLink:hover {
+  opacity: 0.75;
+}
+
+.LightgardenLink .LightgardenIcon {
+  width: 12px;
+  height: 12px;
+}
+
+/* ============================================================
+ * 设置视图(对齐轻语的设置面板 = 仿思源系统设置:左分类 + 右分组)
+ * 版式与取值按轻语 index.css 的 .north-luna-settings-* 一套 1:1 移植,
+ * 只把类名前缀换成 Lightgarden(两个插件同时装时样式不会互相打架)。
+ * 挂载方式也跟轻语一致:设置视图激活时 .LightgardenMain 变成
+ * 「display:flex + 去掉内边距」,左栏贴边带右分隔线,左右各滚各的。
+ * ============================================================ */
+
+/* 设置视图独占主区域 */
+.LightgardenMain:has(> .LightgardenSetSide) {
+  display: flex;
+  padding: 0;
+  overflow: hidden;
+  background: var(--b3-theme-background);
+}
+
+/* —— 左栏:标题 + 搜索 + 分类(轻语 .north-luna-settings-sidebar) —— */
+.LightgardenSetSide {
+  width: 220px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 12px 8px;
+  overflow-y: auto;
+  background: var(--b3-theme-background);
+  border-right: 1px solid var(--b3-border-color);
+}
+
+.LightgardenSetSide__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 20px 8px;
+  margin-bottom: 4px;
+  color: var(--b3-theme-on-surface);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.LightgardenSetSide__headIcon {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  color: currentColor;
+}
+
+.LightgardenSetSide__search {
+  display: block;
+  box-sizing: border-box;
+  width: calc(100% - 20px);
+  margin: 0 10px 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--b3-border-color);
+  border-radius: 6px;
+  background: var(--b3-theme-background);
+  color: var(--b3-theme-on-surface);
+  font-family: inherit;
+  font-size: 13px;
+  outline: none;
+  transition: border-color 0.15s ease;
+}
+
+.LightgardenSetSide__search:focus {
+  border-color: var(--b3-theme-primary, #5b8def);
+}
+
+.LightgardenSetSide__cats {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.LightgardenSetSide__cat {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 28px;
+  padding: 0 10px;
+  margin: 3px 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--b3-theme-on-background);
+  font-family: inherit;
+  font-size: var(--b3-font-size);
+  line-height: 33px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.LightgardenSetSide__cat:hover {
+  background: var(--b3-list-hover);
+}
+
+.LightgardenSetSide__catIcon {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  color: currentColor;
+}
+
+/* 激活态:淡蓝半透明底 + 主色文字(思源系统设置的样子)。
+   必须写成 .A.A--on 复合形式 —— 单写修饰符与基础类同权重,会被后写的基础类盖掉 */
+.LightgardenSetSide__cat.LightgardenSetSide__cat--on {
+  background: color-mix(in srgb, var(--b3-theme-primary, #5b8def) 15%, transparent);
+  color: var(--b3-theme-primary, #5b8def);
+  font-weight: 500;
+}
+
+/* —— 右栏:分组标题 + 卡片 + 设置项(轻语 .north-luna-settings-main) —— */
+.LightgardenSetMain {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  padding: 24px 32px 32px;
+  background: var(--b3-theme-background);
+}
+
+.LightgardenSetGroup {
+  margin-bottom: 24px;
+}
+
+.LightgardenSetGroup:last-child {
+  margin-bottom: 0;
+}
+
+/* 分组标题在卡片外面(轻语 .north-luna-settings-section-title) */
+.LightgardenSetGroup__label {
+  margin: 0 0 10px 4px;
+  font-size: calc(var(--b3-font-size) + 1px);
+  font-weight: bold;
+  color: var(--b3-theme-on-background);
+  letter-spacing: 0.2px;
+}
+
+.LightgardenSetGroup__card {
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--b3-theme-surface, var(--b3-theme-background)) 50%, transparent);
+}
+
+.LightgardenSetItem {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 12px 18px;
+  position: relative;
+}
+
+/* 项与项之间的极细线:左右内缩 18px(与轻语一致)。
+   用 border-top 画,不用 height:1px + background(150% 缩放下会摊成 2px) */
+.LightgardenSetItem:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: 18px;
+  right: 18px;
+  bottom: 0;
+  height: 0;
+  border-top: 1px solid color-mix(in srgb, var(--b3-border-color) 35%, transparent);
+  pointer-events: none;
+}
+
+.LightgardenSetItem__text {
+  flex: 1;
+  min-width: 0;
+}
+
+.LightgardenSetItem__title {
+  margin-bottom: 2px;
+  font-size: calc(var(--b3-font-size) + 1px);
+  font-weight: 500;
+  color: var(--b3-theme-on-background);
+  line-height: 20px;
+  letter-spacing: 0.2px;
+}
+
+.LightgardenSetItem__note {
+  margin-left: 6px;
+  color: var(--b3-theme-on-surface);
+  font-weight: 400;
+  opacity: 0.6;
+}
+
+.LightgardenSetItem__desc {
+  font-size: calc(var(--b3-font-size) - 1px);
+  color: var(--b3-theme-on-surface);
+  line-height: 2.5;
+}
+
+/* 只有「清空后……会怎样」那半句点红 */
+.LightgardenSetItem__warn {
+  color: var(--b3-theme-error);
+}
+
+.LightgardenSetItem__ctrl {
+  flex: none;
+  display: flex;
+  align-items: center;
+}
+
+/* 搜索过滤:藏起来的项 / 分组 / 分类都要显式 display:none ——
+   它们都是自绘布局(flex),会盖掉 [hidden] 的 UA 规则 */
+.LightgardenSetItem[hidden],
+.LightgardenAvatarCard[hidden],
+.LightgardenSetGroup[hidden],
+.LightgardenSetSide__cat[hidden] {
+  display: none;
+}
+
+/* —— 输入框(轻语 .north-luna-settings-input) —— */
+.LightgardenSetInput {
+  box-sizing: border-box;
+  width: 200px;
+  padding: 5px 10px;
+  border: 1px solid color-mix(in srgb, var(--b3-border-color) 70%, transparent);
+  border-radius: 6px;
+  background: var(--b3-theme-background);
+  color: var(--b3-theme-on-surface);
+  font-family: inherit;
+  font-size: 13px;
+  outline: none;
+  transition: border-color 0.15s ease;
+}
+
+.LightgardenSetInput:focus {
+  border-color: var(--b3-theme-primary, #5b8def);
+}
+
+/* —— 按钮(轻语 .north-luna-settings-btn) —— */
+.LightgardenSetBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 14px;
+  border: 1px solid color-mix(in srgb, var(--b3-border-color) 70%, transparent);
+  border-radius: 6px;
+  background: var(--b3-theme-background);
+  color: var(--b3-theme-on-surface);
+  font-family: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.LightgardenSetBtn:hover {
+  border-color: var(--b3-theme-primary, #5b8def);
+  color: var(--b3-theme-primary, #5b8def);
+}
+
+.LightgardenSetBtn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.LightgardenSetBtn--danger {
+  color: #d23f31;
+  border-color: color-mix(in srgb, #d23f31 50%, var(--b3-border-color));
+}
+
+.LightgardenSetBtn--danger:hover {
+  background: #d23f31;
+  color: #fff;
+  border-color: #d23f31;
+}
+
+.LightgardenSetBtn .LightgardenIcon {
+  width: 13px;
+  height: 13px;
+}
+
+/* —— 账号卡片(轻语 .north-luna-settings-avatar-card) —— */
+.LightgardenAvatarCard {
+  padding: 18px 20px;
+  position: relative;
+  transition: background 0.12s ease;
+}
+
+.LightgardenAvatarCard::after {
+  content: "";
+  position: absolute;
+  left: 18px;
+  right: 18px;
+  bottom: 0;
+  height: 0;
+  border-top: 1px solid color-mix(in srgb, var(--b3-border-color) 35%, transparent);
+  pointer-events: none;
+}
+
+/* 卡片里最后一项不画分隔线(与轻语 .north-luna-settings-item 同一规则) */
+.LightgardenAvatarCard:last-child::after {
+  display: none;
+}
+
+.LightgardenAvatarCard__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+}
+
+.LightgardenAvatarCard__img {
+  width: 72px;
+  height: 72px;
+  flex: none;
+  border-radius: 50%;
+  object-fit: cover;
+  background: var(--b3-theme-surface);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1), 0 0 0 1px color-mix(in srgb, var(--b3-border-color) 50%, transparent);
+}
+
+/* 没登录 / 没头像时用内置图标顶替那颗圆头像 */
+.LightgardenAvatarCard__img--glyph {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--Lightgarden-tint);
+  color: var(--b3-theme-primary);
+  border: 1px solid color-mix(in srgb, var(--b3-theme-primary) 22%, transparent);
+  box-shadow: none;
+}
+
+.LightgardenAvatarCard__img--glyph .LightgardenIcon {
+  width: 30px;
+  height: 30px;
+}
+
+.LightgardenAvatarCard__info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  justify-content: center;
+}
+
+.LightgardenAvatarCard__name {
+  font-size: calc(var(--b3-font-size) + 3px);
+  font-weight: 600;
+  color: var(--b3-theme-on-background);
+  line-height: 1.3;
+  letter-spacing: 0.2px;
+}
+
+.LightgardenAvatarCard__subtitle {
+  font-size: calc(var(--b3-font-size) - 1px);
+  color: var(--b3-theme-on-surface);
+  line-height: 1.4;
+  opacity: 0.75;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.LightgardenAvatarCard__actions {
+  display: flex;
+  gap: 10px;
+  flex: none;
+}
+
+/* —— 只读状态胶囊(轻语 .north-luna-flomo-status 的位置) —— */
+.LightgardenSetStatusWrap {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.LightgardenSetStatus {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 10px;
+  border-radius: 10px;
+  background: var(--b3-theme-surface-lighter);
+  color: var(--b3-theme-on-surface);
+  font-size: 12px;
+}
+
+.LightgardenSetStatus--warn {
+  color: var(--b3-theme-warning, #d8a104);
+  background: color-mix(in srgb, var(--b3-theme-warning, #d8a104) 15%, transparent);
+}
+
+.LightgardenSetStatus--on {
+  color: var(--b3-theme-primary);
+  background: color-mix(in srgb, var(--b3-theme-primary) 15%, transparent);
+}
+
+/* —— 登录弹窗:居中头像 + 单输入框 + 全宽主按钮 —— */
+
+/* 登录弹窗比通用弹窗窄一档。必须写成 .LightgardenModal.LightgardenModal--login:
+   单写 .LightgardenModal--login 与 .LightgardenModal 同权重(0,1,0),
+   而通用那条在文件里更靠后,会把宽度盖回去。 */
+.LightgardenModal.LightgardenModal--login {
+  width: min(520px, 100%);
+}
+
+.LightgardenLogin {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 6px 8px 4px;
+}
+
+/* 弹窗挂在 document.body 上,拿不到 .LightgardenTab 上的设计变量,这里带回落值 */
+.LightgardenLogin__avatar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 72px;
+  height: 72px;
+  flex: none;
+  border-radius: 50%;
+  overflow: hidden;
+  background: var(--Lightgarden-tint, color-mix(in srgb, var(--b3-theme-primary) 12%, transparent));
+  color: var(--b3-theme-primary);
+  border: 1px solid color-mix(in srgb, var(--b3-theme-primary) 22%, transparent);
+}
+
+.LightgardenLogin__avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.LightgardenLogin__glyph {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.LightgardenLogin__glyph .LightgardenIcon {
+  width: 30px;
+  height: 30px;
+}
+
+.LightgardenLogin__name {
+  margin-top: 12px;
+  font-weight: 600;
+  font-size: calc(var(--b3-font-size) + 3px);
+}
+
+.LightgardenLogin__sub {
+  margin-top: 5px;
+  font-size: calc(var(--b3-font-size) - 1px);
+  color: var(--b3-theme-on-surface);
+  opacity: 0.68;
+  line-height: 1.7;
+  text-align: center;
+}
+
+.LightgardenLogin__fields {
+  width: 100%;
+  margin-top: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.LightgardenLogin__label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: 100%;
+  color: var(--b3-theme-on-surface);
+  font-size: calc(var(--b3-font-size) - 1px);
+  text-align: left;
+}
+
+.LightgardenLogin__label > .LightgardenInput {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+/* 输入框 + 内嵌显隐按钮 */
+.LightgardenLogin__field {
+  position: relative;
+  width: 100%;
+}
+
+.LightgardenLogin__field .LightgardenInput {
+  height: 34px;
+  padding-right: 38px;
+}
+
+.LightgardenLogin__eye {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--b3-theme-on-surface);
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.LightgardenLogin__eye:hover {
+  background: var(--b3-list-hover);
+  color: var(--b3-theme-on-background);
+}
+
+.LightgardenLogin__eye .LightgardenIcon {
+  width: 15px;
+  height: 15px;
+}
+
+/* 提示条:.LightgardenVerifyTip 自带 display:flex,会盖掉 [hidden] 的 UA 规则,必须显式收起。
+   登录弹窗较窄,兜底提示改成块级流式 —— 图标与文字自然同行换行,
+   否则 flex 横排会把正文挤成一条窄柱、把里面的「复制自检命令」行顶出弹窗。 */
+.LightgardenLogin__tip {
+  display: block;
+  width: 100%;
+  margin-top: 12px;
+  text-align: left;
+}
+
+.LightgardenLogin__tip[hidden] {
+  display: none;
+}
+
+.LightgardenLogin__tip .LightgardenRow {
+  flex-wrap: wrap;
+}
+
+/* 块级流式后 gap 失效,图标自己留出与文字的间距 */
+.LightgardenLogin__tip .LightgardenIcon {
+  margin-right: 6px;
+}
+
+.LightgardenLogin__submit {
+  width: 100%;
+  margin-top: 16px;
+}
+
+.LightgardenLogin__hint {
+  margin-top: 10px;
+  font-size: calc(var(--b3-font-size) - 2px);
+  color: var(--b3-theme-on-surface);
+  opacity: 0.62;
+  line-height: 1.75;
+  text-align: center;
+}
+
+/* ============================================================
+ * 空态 / 加载
+ * ============================================================ */
+
+.LightgardenEmpty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  padding: 26px 12px;
+  font-size: calc(var(--b3-font-size) - 1px);
+  color: var(--b3-theme-on-surface);
+  opacity: 0.55;
+  user-select: none;
+}
+
+.LightgardenEmpty--inline {
+  display: inline-flex;
+  padding: 2px 0;
+}
+
+.LightgardenEmpty__icon {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  opacity: 0.7;
+}
+
+/* 通用图标基类:尺寸由具体场景覆盖,颜色一律 currentColor */
+.LightgardenIcon {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  display: inline-block;
+  vertical-align: -2px;
+}
+
+/* 加载环 */
+.LightgardenSpinner {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  border: 2px solid color-mix(in srgb, var(--b3-theme-primary) 25%, transparent);
+  border-top-color: var(--b3-theme-primary);
+  border-radius: 50%;
+  animation: LightgardenSpin 0.8s linear infinite;
+}
+
+.LightgardenSpinner--btn {
+  width: 13px;
+  height: 13px;
+  border-width: 2px;
+  border-color: color-mix(in srgb, currentColor 30%, transparent);
+  border-top-color: currentColor;
+}
+
+@keyframes LightgardenSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ============================================================
+ * 发布视图:单栏列表 + 弹窗式表单
+ * 主视图只保留「统计卡 → 文档列表 → 发布日志」一列到底;
+ * 发布表单与分类 / 合集 / 标签选择全部走弹窗(见文件末尾的弹窗段)。
+ * 老的左右双栏、右侧吸顶操作栏、字段触发器样式已随之删除。
+ * ============================================================ */
+
+.LightgardenView.LightgardenPublish {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 14px;
+  max-width: 1260px;
+}
+
+/* 发布视图的卡片直接用通用 .LightgardenSection 那套
+   (底色 / 边框 / 8px 圆角 / 无阴影),这里不再重复覆盖 */
+
+/* —— 卡片标题行:左边标题(可带计数),右边动作按钮 —— */
+
+.LightgardenSection__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.LightgardenSection__name {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: calc(var(--b3-font-size) + 1px);
+  font-weight: 600;
+  letter-spacing: 0.2px;
+}
+
+.LightgardenSection__count {
+  font-size: calc(var(--b3-font-size) - 2px);
+  font-weight: 400;
+  color: var(--b3-theme-on-surface);
+  opacity: 0.6;
+}
+
+/* 卡片标题下的一行说明(如「本地关联」那张表的用途) */
+.LightgardenSection__hint {
+  margin: -4px 0 12px;
+  font-size: calc(var(--b3-font-size) - 2px);
+  line-height: 1.7;
+  color: var(--b3-theme-on-surface-light);
+}
+
+/* —— 翻页条:贴在卡片底部的一条工具条 ——
+   两张表都按「每页 N 条」切片,只有一页时 JS 会返回空串,不会白占一行。
+   左侧「共 N 篇」被 spring 顶到最左,右侧是 上一页 / 页码 / 下一页。 */
+.LightgardenPager {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.LightgardenPager__page {
+  font-size: calc(var(--b3-font-size) - 1px);
+  color: var(--b3-theme-on-surface);
+  opacity: 0.7;
+  min-width: 44px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 文档表格:表头 / 行分隔线 / 悬停都走上面那套通用表格样式(与轻语表格视图一致),
+   这里只补「列宽 + 行可点 + 选中行左侧指示条」三件事。
+   列宽写在 colgroup 上,窄面板交给外层横向滚动。 */
+
+.LightgardenDocTable {
+  table-layout: fixed;
+}
+
+.LightgardenDocTable__c-name { width: auto; }
+
+.LightgardenDocTable__c-time { width: 172px; }
+
+/* 「发布到」那一列:放一枚可点的平台徽章 */
+.LightgardenDocTable__c-target { width: 96px; }
+
+.LightgardenDocTable__c-state { width: 104px; }
+
+.LightgardenDocTable__c-act { width: 116px; }
+
+.LightgardenDocTable__row {
+  cursor: pointer;
+  background: var(--b3-theme-background);
+}
+
+.LightgardenDocTable__row:hover td {
+  background: var(--b3-list-hover);
+}
+
+.LightgardenDocTable__row--on td {
+  background: var(--b3-theme-primary-lightest);
+}
+
+.LightgardenDocTable__row--on {
+  border-left: 3px solid var(--b3-theme-primary);
+}
+
+.LightgardenDocTable__name {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.LightgardenDocTable__glyph {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  color: var(--b3-theme-on-surface-light);
+}
+
+.LightgardenDocTable__title {
+  font-weight: 500;
+  line-height: 1.5;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.LightgardenDocTable__sub {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 3px 0 0 24px;
+  font-size: calc(var(--b3-font-size) - 2px);
+  color: var(--b3-theme-on-surface-light);
+}
+
+.LightgardenDocTable__sub .LightgardenIcon {
+  width: 12px;
+  height: 12px;
+  flex: none;
+}
+
+/* 副行里的链接继承这一行的字号与透明度,别被 .LightgardenLink 的默认值顶掉 */
+.LightgardenDocTable__sub .LightgardenLink {
+  font-size: inherit;
+  opacity: 1;
+}
+
+.LightgardenDocTable__time {
+  font-size: calc(var(--b3-font-size) - 1px);
+  color: var(--b3-theme-on-surface-light);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+/* —— 行内操作按钮 ——
+   与轻语表格视图同一套:平时是透明的次级灰,悬停才给一层浅底 + 语义色,
+   不做彩色实心圆点,列表整体更安静。 */
+
+.LightgardenActs {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+}
+
+.LightgardenActBtn {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  background: transparent;
+  color: var(--b3-theme-on-surface-light);
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.LightgardenActBtn:hover {
+  background: var(--b3-theme-surface-lighter);
+}
+
+.LightgardenActBtn .LightgardenIcon {
+  width: 14px;
+  height: 14px;
+}
+
+.LightgardenActBtn--primary:hover {
+  color: var(--b3-theme-primary);
+}
+
+.LightgardenActBtn--link:hover {
+  color: var(--b3-theme-primary);
+}
+
+.LightgardenActBtn--danger:hover {
+  color: var(--b3-theme-error);
+  background: color-mix(in srgb, var(--b3-theme-error) 12%, transparent);
+}
+
+/* ============================================================
+ * 发布视图:统计卡
+ * 只有「标签 + 数字 + 一行小提示」,不放彩色圆形图标、不加投影。
+ * 素净的平卡片更容易融进思源本身的后台观感,不会显得很「AI」。
+ * ============================================================ */
+
+/* ============================================================
+ * 发布视图:统计卡
+ * 只有「标签 + 数字 + 一行小提示」,不放彩色圆形图标、不加投影。
+ * 边框与底色直接对齐轻语的「统计视图」:
+ *   底色 = --b3-theme-background(与页面同色,只靠描边区分)
+ *   边框 = color-mix(--b3-border-color 60%, transparent)
+ *   圆角 8px、无阴影;悬停只把边框提成主色 40%。
+ * ============================================================ */
+
+.LightgardenStatGrid {
+  /* 发布视图已改成纵向单栏容器,这里按内容高度走(flex-basis 100% 在纵向会变成高度) */
+  flex: none;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 16px;
+}
+
+.LightgardenStatCard {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 16px 16px 14px;
+  background: var(--b3-theme-background);
+  border: 1px solid color-mix(in srgb, var(--b3-border-color) 60%, transparent);
+  border-radius: 8px;
+  box-shadow: none;
+  /* 每张卡都可点开明细,给个手的指针提示 */
+  cursor: pointer;
+  transition: border-color 0.2s;
+}
+
+/* 悬停只把边框提一点,不做位移 / 缩放 / 阴影 */
+.LightgardenStatCard:hover {
+  border-color: color-mix(in srgb, var(--b3-theme-primary) 40%, transparent);
+}
+
+.LightgardenStatCard__label {
+  font-size: calc(var(--b3-font-size) - 1px);
+  color: var(--b3-theme-on-surface-light);
+}
+
+.LightgardenStatCard__num {
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--b3-theme-on-background);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 提示行:纯文字,不带前置小图标 */
+.LightgardenStatCard__hint {
+  margin-top: 2px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: calc(var(--b3-font-size) - 2px);
+  color: var(--b3-theme-on-surface-light);
+}
+
+/* 状态徽章:对齐轻语表格视图里的存档徽章 —— 小圆角 + 1px 描边 + 10% 语义色底 */
+.LightgardenStatusBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  align-self: flex-start;
+  padding: 2px 7px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.5;
+  background: var(--b3-theme-surface-lighter);
+  border: 1px solid var(--b3-border-color);
+  color: var(--b3-theme-on-surface);
+  white-space: nowrap;
+}
+
+.LightgardenStatusBadge__dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: none;
+}
+
+.LightgardenStatusBadge--ok {
+  color: var(--b3-theme-primary);
+  border-color: color-mix(in srgb, var(--b3-theme-primary) 45%, transparent);
+  background: color-mix(in srgb, var(--b3-theme-primary) 10%, transparent);
+}
+
+.LightgardenStatusBadge--warn {
+  color: var(--b3-theme-warning, #d8a104);
+  border-color: color-mix(in srgb, var(--b3-theme-warning, #d8a104) 45%, transparent);
+  background: color-mix(in srgb, var(--b3-theme-warning, #d8a104) 10%, transparent);
+}
+
+.LightgardenStatusBadge--neutral {
+  color: var(--b3-theme-on-surface);
+  border-color: var(--b3-border-color);
+  background: var(--b3-theme-surface-lighter);
+}
+
+/* ============================================================
+ * 发布视图:分类 / 合集 多选下拉
+ * ============================================================ */
+
+.LightgardenCombo {
+  position: relative;
+}
+
+.LightgardenCombo__trigger {
+  width: 100%;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--b3-border-color);
+  border-radius: 10px;
+  background: var(--Lightgarden-inset-bg);
+  color: var(--b3-theme-on-background);
+  font-size: var(--b3-font-size);
+  font-family: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.LightgardenCombo__trigger:hover {
+  background: var(--b3-list-hover);
+}
+
+.LightgardenCombo__value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0.85;
+}
+
+.LightgardenCombo__value:empty::before {
+  content: "未选择";
+  opacity: 0.5;
+}
+
+.LightgardenCombo__caret {
+  flex: none;
+  opacity: 0.5;
+}
+
+.LightgardenCombo__panel {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  max-height: 240px;
+  overflow: auto;
+  padding: 6px;
+  border-radius: 10px;
+  background: var(--b3-theme-surface);
+  border: 1px solid var(--b3-border-color);
+  box-shadow: var(--b3-dialog-shadow, var(--b3-point-shadow));
+}
+
+.LightgardenCombo__panel[hidden] {
+  display: none;
+}
+
+.LightgardenCombo__opt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 7px;
+  cursor: pointer;
+  font-size: var(--b3-font-size);
+  user-select: none;
+}
+
+.LightgardenCombo__opt:hover {
+  background: var(--b3-list-hover);
+}
+
+.LightgardenCombo__opt--on {
+  color: var(--b3-theme-primary);
+}
+
+.LightgardenCombo__opt input {
+  accent-color: var(--b3-theme-primary);
+}
+
+/* ============================================================
+ * 发布视图:标签 token 输入(与标签云同色系轮换)
+ * ============================================================ */
+
+.LightgardenTokens {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.LightgardenToken {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px 2px 10px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--Lightgarden-c1) 14%, var(--b3-theme-background));
+  border: 1px solid color-mix(in srgb, var(--Lightgarden-c1) 32%, transparent);
+  color: color-mix(in srgb, var(--Lightgarden-c1) 62%, var(--b3-theme-on-background));
+  font-size: calc(var(--b3-font-size) - 1px);
+}
+
+.LightgardenToken:nth-child(5n+2) {
+  background: color-mix(in srgb, var(--Lightgarden-c2) 14%, var(--b3-theme-background));
+  border-color: color-mix(in srgb, var(--Lightgarden-c2) 32%, transparent);
+  color: color-mix(in srgb, var(--Lightgarden-c2) 62%, var(--b3-theme-on-background));
+}
+
+.LightgardenToken:nth-child(5n+3) {
+  background: color-mix(in srgb, var(--Lightgarden-c3) 14%, var(--b3-theme-background));
+  border-color: color-mix(in srgb, var(--Lightgarden-c3) 32%, transparent);
+  color: color-mix(in srgb, var(--Lightgarden-c3) 62%, var(--b3-theme-on-background));
+}
+
+.LightgardenToken:nth-child(5n+4) {
+  background: color-mix(in srgb, var(--Lightgarden-c4) 15%, var(--b3-theme-background));
+  border-color: color-mix(in srgb, var(--Lightgarden-c4) 32%, transparent);
+  color: color-mix(in srgb, var(--Lightgarden-c4) 62%, var(--b3-theme-on-background));
+}
+
+.LightgardenToken:nth-child(5n+5) {
+  background: color-mix(in srgb, var(--Lightgarden-c5) 14%, var(--b3-theme-background));
+  border-color: color-mix(in srgb, var(--Lightgarden-c5) 32%, transparent);
+  color: color-mix(in srgb, var(--Lightgarden-c5) 62%, var(--b3-theme-on-background));
+}
+
+.LightgardenToken__x {
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+  padding: 0 2px;
+  opacity: 0.7;
+}
+
+.LightgardenToken__x:hover {
+  opacity: 1;
+}
+
+/* ============================================================
+ * 选择器行:图标 + 名称 + 当前值 + 右箭头,点击再弹一层选择窗
+ * (发布弹窗里的「个人分类 / 合集 / 标签」三项)
+ * ============================================================ */
+
+.LightgardenPicker {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.LightgardenPicker__item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 12px;
+  border: 1px solid var(--b3-border-color);
+  border-radius: 10px;
+  background: var(--Lightgarden-inset-bg);
+  color: var(--b3-theme-on-background);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.LightgardenPicker__item:hover {
+  border-color: color-mix(in srgb, var(--b3-theme-primary) 45%, var(--b3-border-color));
+  background: var(--b3-list-hover);
+}
+
+.LightgardenPicker__icon {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  background: var(--Lightgarden-tint);
+  color: var(--b3-theme-primary);
+}
+
+.LightgardenPicker__icon .LightgardenIcon {
+  width: 15px;
+  height: 15px;
+}
+
+.LightgardenPicker__body {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.LightgardenPicker__name {
+  font-size: calc(var(--b3-font-size) - 1px);
+  font-weight: 500;
+}
+
+.LightgardenPicker__value {
+  font-size: calc(var(--b3-font-size) - 2px);
+  color: var(--b3-theme-on-surface);
+  opacity: 0.75;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.LightgardenPicker__caret {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  color: var(--b3-theme-on-surface);
+  opacity: 0.4;
+}
+
+/* ============================================================
+ * 「添加文档到发布清单」弹窗:搜索 + 多选列表
+ * ============================================================ */
+
+.LightgardenPickModal {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.LightgardenPickList {
+  display: flex;
+  flex-direction: column;
+  min-height: 200px;
+  max-height: 46vh;
+  overflow: auto;
+  border: 1px solid color-mix(in srgb, var(--b3-border-color) 60%, transparent);
+  border-radius: 8px;
+  padding: 4px;
+}
+
+.LightgardenPickRow {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background-color 0.12s ease;
+}
+
+.LightgardenPickRow:hover {
+  background: var(--b3-list-hover);
+}
+
+.LightgardenPickRow--on {
+  background: var(--Lightgarden-tint);
+}
+
+.LightgardenPickRow--done {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.LightgardenPickRow--done:hover {
+  background: transparent;
+}
+
+.LightgardenPickRow__box {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--b3-theme-on-surface);
+  opacity: 0.5;
+}
+
+.LightgardenPickRow--on .LightgardenPickRow__box {
+  color: var(--b3-theme-primary);
+  opacity: 1;
+}
+
+.LightgardenPickRow__box .LightgardenIcon {
+  width: 14px;
+  height: 14px;
+}
+
+.LightgardenPickRow__title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.LightgardenPickRow__meta {
+  flex: none;
+  font-size: calc(var(--b3-font-size) - 2px);
+  color: var(--b3-theme-on-surface);
+  opacity: 0.6;
+  font-variant-numeric: tabular-nums;
+}
+
+.LightgardenPickModal__count {
+  font-size: calc(var(--b3-font-size) - 1px);
+  color: var(--b3-theme-on-surface);
+  opacity: 0.75;
+}
+
+/* ============================================================
+ * 通用弹窗(遮罩 + 居中卡片)
+ * ============================================================ */
+.LightgardenModalMask {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--b3-mask-color, #000) 45%, transparent);
+  backdrop-filter: blur(3px);
+  padding: 24px;
+}
+
+.LightgardenModal {
+  width: min(440px, 100%);
+  max-height: min(76vh, 640px);
+  display: flex;
+  flex-direction: column;
+  background: var(--b3-theme-background);
+  border: 1px solid var(--b3-border-color);
+  border-radius: 12px;
+  box-shadow: 0 10px 30px color-mix(in srgb, #000 18%, transparent);
+  overflow: hidden;
+}
+
+.LightgardenModal__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 13px 16px;
+  border-bottom: 1px solid var(--b3-border-color);
+}
+
+.LightgardenModal__title {
+  font-weight: 600;
+  font-size: calc(var(--b3-font-size) + 1px);
+}
+
+.LightgardenModal__close {
+  border: none;
+  background: transparent;
+  color: var(--b3-theme-on-surface);
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0.6;
+  padding: 0 4px;
+  border-radius: 6px;
+  transition: opacity 0.15s ease, background 0.15s ease;
+}
+
+.LightgardenModal__close:hover {
+  opacity: 1;
+  background: var(--b3-list-hover);
+}
+
+.LightgardenModal__body {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 14px;
+}
+
+.LightgardenModal__foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 14px;
+  border-top: 1px solid var(--b3-border-color);
+  background: color-mix(in srgb, var(--b3-border-color) 8%, transparent);
+}
+
+.LightgardenModal__subtitle {
+  margin: 14px 0 8px;
+  font-size: calc(var(--b3-font-size) - 2px);
+  color: var(--b3-theme-on-surface);
+  opacity: 0.6;
+}
+
+.LightgardenModal__search {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+/* 弹窗内的多选列表(分类 / 合集) */
+.LightgardenModalList {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.LightgardenModalList__opt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  cursor: pointer;
+  font-size: calc(var(--b3-font-size) - 1px);
+  transition: background 0.12s ease;
+}
+
+.LightgardenModalList__opt:hover {
+  background: var(--b3-list-hover);
+}
+
+.LightgardenModalList__opt input {
+  accent-color: var(--b3-theme-primary);
+}
+
+.LightgardenModalList__txt {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.LightgardenModalTags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-height: 30px;
+  padding: 8px;
+  border: 1px dashed color-mix(in srgb, var(--b3-border-color) 80%, transparent);
+  border-radius: 10px;
+  margin-bottom: 4px;
+}
+
+/* 宽弹窗:发布表单要装得下两列高级选项与选择器行。
+   高度上限比通用弹窗放宽一档 —— Hexo 那边「笔记属性」整卡摊开有八九行,
+   760px 会在 1080p 全屏下也把底部的「添加属性」截掉 */
+.LightgardenModal--wide {
+  width: min(620px, 100%);
+  max-height: min(88vh, 860px);
+}
+
+.LightgardenModal__foot {
+  align-items: center;
+}
+
+/* 关闭按钮里现在是思源图标(原来是文字 ×),按图标重新定尺寸 */
+.LightgardenModal__close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  font-size: inherit;
+  padding: 0;
+}
+
+.LightgardenModal__close .LightgardenIcon {
+  width: 15px;
+  height: 15px;
+}
+
+/* ============================================================
+ * 发布表单(装在弹窗里)
+ * ============================================================ */
+
+.LightgardenForm {
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+}
+
+/* 表单块之间的距离统一由 .LightgardenForm 的 gap 控制,
+   否则 .LightgardenField 的 margin-bottom 会再叠一层、间距忽大忽小 */
+.LightgardenForm .LightgardenField {
+  margin-bottom: 0;
+}
+
+.LightgardenForm .LightgardenTextarea {
+  min-height: 48px;
+}
+
+.LightgardenForm__doc {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.LightgardenForm__docLabel {
+  font-size: calc(var(--b3-font-size) - 2px);
+  color: var(--b3-theme-on-surface);
+  opacity: 0.6;
+  letter-spacing: 0.5px;
+}
+
+.LightgardenForm__docTitle {
+  margin-top: -8px;
+  font-weight: 600;
+  line-height: 1.6;
+  word-break: break-all;
+}
+
+/* 高级选项:折叠面板(<details>),收起时弹窗更紧凑 */
+.LightgardenAdvBox {
+  padding-top: 12px;
+  border-top: 1px solid color-mix(in srgb, var(--b3-border-color) 60%, transparent);
+}
+
+.LightgardenAdvBox__sum {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  list-style: none;
+  cursor: pointer;
+  user-select: none;
+  font-size: calc(var(--b3-font-size) - 1px);
+  font-weight: 500;
+  color: var(--b3-theme-on-surface);
+}
+
+.LightgardenAdvBox__sum::-webkit-details-marker {
+  display: none;
+}
+
+.LightgardenAdvBox__sum .LightgardenIcon {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+
+.LightgardenAdvBox__caret {
+  margin-left: auto;
+  opacity: 0.5;
+  transition: transform 0.15s ease;
+}
+
+.LightgardenAdvBox[open] .LightgardenAdvBox__caret {
+  transform: rotate(180deg);
+}
+
+.LightgardenAdvBox .LightgardenAdv {
+  margin-top: 12px;
+}
+
+/* 弹窗里的发布日志:比页面下方的日志卡片矮一些,别把弹窗撑太高 */
+.LightgardenForm__logBox {
+  margin-top: 2px;
+}
+
+.LightgardenForm__logTitle {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 7px;
+  font-size: calc(var(--b3-font-size) - 1px);
+  font-weight: 500;
+  color: var(--b3-theme-on-surface);
+}
+
+.LightgardenForm__logTitle .LightgardenIcon {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+
+/* 发布日志只保留在发布弹窗里(主视图底部那张卡片已去掉,和这里重复)。
+   弹窗空间够,日志框比原来放宽一点,一次能多看几行。 */
+.LightgardenForm__logBox .LightgardenLog {
+  max-height: 180px;
+}
+
+/* 弹窗底部左侧的「查看刚发布的博文」链接 */
+.LightgardenForm__footHint .LightgardenLink {
+  font-size: calc(var(--b3-font-size) - 1px);
+}
+
+/* ============================================================
+ * 高级选项:紧凑面板
+ * ============================================================ */
+.LightgardenAdv {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.LightgardenAdv__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: 8px 14px;
+}
+
+/* 发布表单里的复选:列宽较窄,长文案(如「上传本地图片到博客园」)要换行,
+   否则 nowrap 会让它溢出自己的格子、串进相邻一列 */
+.LightgardenModal .LightgardenCheck {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
+
+/* 访问权限:分段胶囊 */
+.LightgardenSeg {
+  display: inline-flex;
+  padding: 3px;
+  gap: 3px;
+  border: 1px solid var(--b3-border-color);
+  border-radius: 999px;
+  background: var(--Lightgarden-inset-bg);
+  overflow: hidden;
+}
+
+.LightgardenSeg__item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 14px;
+  border-radius: 999px;
+  font-size: calc(var(--b3-font-size) - 1px);
+  cursor: pointer;
+  user-select: none;
+  border-right: none;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.LightgardenSeg__item:last-child {
+  border-right: none;
+}
+
+/* 单选点隐藏,选中的胶囊由背景色表达 */
+.LightgardenSeg__item input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+  margin: 0;
+}
+
+.LightgardenSeg__item:hover {
+  background: var(--b3-list-hover);
+}
+
+.LightgardenSeg__item--on {
+  background: var(--b3-theme-primary);
+  color: var(--b3-theme-primary-text, #fff);
+  font-weight: 500;
+}
+
+/* 空态说明的小字提示 */
+.LightgardenEmpty__hint {
+  font-size: calc(var(--b3-font-size) - 2px);
+  opacity: 0.7;
+}
+
+/* ============================================================
+ * 发布弹窗:发布目标切换(博客园 / Hexo)
+ * 两个按钮的胶囊,样式与高级选项里的访问权限分段控件同一套语言;
+ * 弹窗挂在 document.body 上,拿不到 .LightgardenTab 的变量,回落到主题色
+ * ============================================================ */
+
+.LightgardenTarget {
+  display: inline-flex;
+  align-self: flex-start;
+  padding: 3px;
+  gap: 3px;
+  border: 1px solid var(--b3-border-color);
+  border-radius: 999px;
+  background: var(--Lightgarden-inset-bg, color-mix(in srgb, var(--b3-border-color) 13%, var(--b3-theme-background)));
+}
+
+.LightgardenTarget__item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 16px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--b3-theme-on-surface);
+  font-family: inherit;
+  font-size: calc(var(--b3-font-size) - 1px);
+  cursor: pointer;
+  user-select: none;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.LightgardenTarget__item:hover {
+  background: var(--b3-list-hover);
+  color: var(--b3-theme-on-background);
+}
+
+/* 必须写成 .A.A--mod:单类修饰符与基础类同权重(0,1,0),会被后写的基础类盖掉 */
+.LightgardenTarget__item.LightgardenTarget__item--on,
+.LightgardenTarget__item.LightgardenTarget__item--on:hover {
+  background: var(--b3-theme-primary);
+  color: var(--b3-theme-primary-text, #fff);
+  font-weight: 500;
+}
+
+.LightgardenTarget__item .LightgardenIcon {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+
+/* ============================================================
+ * 平台徽章:本地关联 / 统计明细里标出这篇是发到哪个平台的
+ * ============================================================ */
+
+.LightgardenBadge--hexo {
+  background: color-mix(in srgb, var(--Lightgarden-c2, #8e6cf0) 15%, transparent);
+  color: color-mix(in srgb, var(--Lightgarden-c2, #8e6cf0) 72%, var(--b3-theme-on-background));
+}
+
+.LightgardenBadge--cnb {
+  background: color-mix(in srgb, var(--Lightgarden-c3, #4aa3f0) 15%, transparent);
+  color: color-mix(in srgb, var(--Lightgarden-c3, #4aa3f0) 72%, var(--b3-theme-on-background));
+}
+
+/* —— 「发布到」那枚可点的徽章 ——
+   点一下换目标平台,所以要给点"这里能点"的暗示:悬停描边 */
+.LightgardenBadge--pick {
+  border: 1px dashed transparent;
+  font-family: inherit;
+  font-size: 11.5px;
+  line-height: 1.5;
+  cursor: pointer;
+  transition: border-color 0.12s ease;
+}
+
+.LightgardenBadge--pick:hover {
+  border-color: color-mix(in srgb, currentColor 45%, transparent);
+}
+
+/* 还没指定平台的:虚线灰框 —— 一眼能看出这项还没定 */
+.LightgardenBadge--none {
+  background: transparent;
+  color: var(--b3-theme-on-surface);
+  border: 1px dashed color-mix(in srgb, var(--b3-theme-on-surface) 35%, transparent);
+  opacity: 0.85;
+}
+
+/* 添加文档弹窗底部那行「发到 ……」 */
+.LightgardenPickTarget {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+  padding-top: 12px;
+  border-top: 1px solid color-mix(in srgb, var(--b3-border-color) 45%, transparent);
+}
+
+.LightgardenPickTarget__label {
+  flex: none;
+  font-size: 12.5px;
+  color: var(--b3-theme-on-surface);
+}
+
+/* 设置页的头像:圆形预览 + 「选择图片 / 恢复默认」 */
+.LightgardenAvatarPick {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.LightgardenAvatarPick__pic {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--b3-border-color) 30%, transparent);
+}
+
+.LightgardenAvatarPick__pic img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* 表格副行里的徽章:靠左贴着文字,不要 .LightgardenBadge 默认的 7px 左外边距 */
+.LightgardenTable__sub .LightgardenBadge {
+  margin-left: 0;
+  margin-right: 6px;
+  vertical-align: 0;
+}
+
+/* ============================================================
+ * 发布表单里的补充样式
+ * ============================================================ */
+
+/* Hexo 的「保存位置 + 文件名」是两个输入框并排:文件名定宽,位置吃掉剩余宽度 */
+.LightgardenInput--file {
+  flex: none;
+  width: 210px;
+}
+
+/* 「将写入 …」这类路径提示可能很长,允许在任意位置换行 */
+.LightgardenForm .LightgardenField__hint {
+  margin-top: 6px;
+  word-break: break-all;
+}
+
+/* ============================================================
+ * 设置页:新增控件(文本框 / 分段选择 / 检测结果 / 环境提示)
+ * ============================================================ */
+
+/* 文本框 + 右侧动作按钮(Hexo 的「检测」) */
+.LightgardenSetText {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* 博客根目录这类路径比较长,给它更宽的一档 */
+.LightgardenSetInput--wide {
+  width: 300px;
+}
+
+/* ============================================================
+ * 自绘下拉
+ * 原生 <select> 展开后的那个列表浏览器不给改样式,所以照思源的做法自己画:
+ * 触发框(细边圆角 + 右侧实心小三角) + 浮层菜单(大圆角、投影、选中项蓝字)
+ * ============================================================ */
+
+.LightgardenSelect {
+  position: relative;
+  flex: none;
+}
+
+.LightgardenSelect__btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  box-sizing: border-box;
+  min-width: 200px;
+  max-width: 260px;
+  padding: 5px 10px;
+  border: 1px solid color-mix(in srgb, var(--b3-border-color) 70%, transparent);
+  border-radius: 8px;
+  background: var(--b3-theme-background);
+  color: var(--b3-theme-on-background);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.6;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease;
+}
+
+.LightgardenSelect__btn:hover {
+  border-color: var(--b3-border-color);
+}
+
+.LightgardenSelect__text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 右侧的实心小三角:纯 CSS 画,不引外部资源 */
+.LightgardenSelect__arrow {
+  flex: none;
+  width: 0;
+  height: 0;
+  border-left: 4.5px solid transparent;
+  border-right: 4.5px solid transparent;
+  border-top: 5px solid var(--b3-theme-on-surface);
+  opacity: 0.65;
+}
+
+.LightgardenSelect__menu {
+  position: absolute;
+  left: 0;
+  top: calc(100% + 4px);
+  z-index: 200;
+  min-width: 100%;
+  padding: 6px 0;
+  border-radius: 10px;
+  background: var(--b3-theme-background);
+  box-shadow: 0 6px 20px color-mix(in srgb, #000 16%, transparent),
+              0 1px 4px color-mix(in srgb, #000 8%, transparent);
+}
+
+/* 不显示时必须是 display:none —— 弹窗里那些自绘层都用 hidden 控制 */
+.LightgardenSelect__menu[hidden] {
+  display: none;
+}
+
+.LightgardenSelect__opt {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 7px 14px;
+  border: none;
+  background: transparent;
+  color: var(--b3-theme-on-background);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.6;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.12s ease;
+}
+
+.LightgardenSelect__opt:hover {
+  background: var(--b3-list-hover);
+}
+
+/* 当前选中项用蓝字标出来 —— 思源那块下拉就是这么标的 */
+.LightgardenSelect__opt.is-on {
+  color: var(--b3-theme-primary, #3575f0);
+}
+
+/* 检测结果逐行铺在设置项的说明位置:符号 + 一句话 */
+.LightgardenCheckLine {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  line-height: 2;
+}
+
+.LightgardenCheckLine .LightgardenIcon {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  transform: translateY(1px);
+  opacity: 0.75;
+}
+
+.LightgardenCheckLine--bad,
+.LightgardenCheckLine--bad .LightgardenIcon {
+  color: var(--b3-theme-error);
+  opacity: 1;
+}
+
+/* 环境不支持(浏览器访问内核 / 移动端)时,在 Hexo 分类顶部给一条红提示 */
+.LightgardenSetNotice {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0 18px 14px;
+  padding: 10px 13px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--b3-theme-error) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--b3-theme-error) 28%, transparent);
+  font-size: calc(var(--b3-font-size) - 1px);
+  line-height: 1.8;
+}
+
+.LightgardenSetNotice .LightgardenIcon {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  color: var(--b3-theme-error);
+  transform: translateY(2px);
+}
+
+/* ============================================================
+ * 弹窗底部固定区(发布日志)
+ * 发布表单字段多,body 那一层必然要滚动;日志要是留在 body 里就跟着滚出视野,
+ * 点下发布看不到任何实时输出。这里 flex:none 钉在 body 与底栏之间,常驻可见。
+ * 这一条写在文件末尾:.LightgardenForm__logBox .LightgardenLog 的 180px 在前,
+ * 同权重时靠后的一条胜出
+ * ============================================================ */
+
+.LightgardenModal__dock {
+  flex: none;
+  padding: 10px 14px 12px;
+  border-top: 1px solid var(--b3-border-color);
+  background: color-mix(in srgb, var(--b3-border-color) 6%, transparent);
+}
+
+/* 没日志时整块收起(写入第一条日志时 JS 会去掉 hidden)。
+   显式写 display:none —— 弹窗是 flex 布局,靠 UA 规则不一定压得住 */
+.LightgardenModal__dock[hidden] {
+  display: none;
+}
+
+.LightgardenModal__dock .LightgardenForm__logBox {
+  margin-top: 0;
+}
+
+/* 钉住之后弹窗可视区更宝贵,日志框压矮一点(约 3 行,够看最后几条) */
+.LightgardenModal__dock .LightgardenLog {
+  max-height: 100px;
+}
+
+/* ============================================================
+ * 平台工作台顶部的信息卡(博客园 / Hexo 各一张)
+ * 观感与弹窗里那块「笔记属性」一致,只是值不可编辑 —— 只读回显当前配置
+ * ============================================================ */
+
+.LightgardenInfo {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 18px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--b3-theme-surface, var(--b3-theme-background)) 50%, transparent);
+}
+
+.LightgardenInfo__avatar {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--b3-border-color) 30%, transparent);
+}
+
+.LightgardenInfo__avatar img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.LightgardenInfo__body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.LightgardenInfo__title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--b3-theme-on-background);
+}
+
+.LightgardenInfo__row {
+  display: flex;
+  gap: 10px;
+  font-size: 12.5px;
+  line-height: 1.7;
+}
+
+.LightgardenInfo__key {
+  flex: none;
+  width: 84px;
+  color: var(--b3-theme-on-surface);
+  opacity: 0.75;
+}
+
+.LightgardenInfo__val {
+  flex: 1;
+  min-width: 0;
+  color: var(--b3-theme-on-background);
+  word-break: break-all;
+}
+
+/* 还没配好 / 还没连接的那几行淡下去,一眼看出缺什么 */
+.LightgardenInfo__val--off {
+  color: var(--b3-theme-on-surface);
+  opacity: 0.5;
+}
+
+/* ============================================================
+ * 标签 / 分类的候选浮层
+ * 挂在 body 上、fixed 定位 —— 卡片所在的滚动容器会把浮层裁掉
+ * ============================================================ */
+
+.LightgardenSuggest {
+  position: fixed;
+  z-index: 10050;
+  max-height: 264px;
+  overflow-y: auto;
+  padding: 6px 0;
+  border-radius: 10px;
+  background: var(--b3-theme-background);
+  box-shadow: 0 6px 20px color-mix(in srgb, #000 16%, transparent),
+              0 1px 4px color-mix(in srgb, #000 8%, transparent);
+}
+
+.LightgardenSuggest__item {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 7px 14px;
+  border: none;
+  background: transparent;
+  color: var(--b3-theme-on-background);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.6;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.12s ease;
+}
+
+.LightgardenSuggest__item:hover {
+  background: var(--b3-list-hover);
+}
+
+.LightgardenSuggest__empty {
+  padding: 8px 14px;
+  font-size: 12.5px;
+  color: var(--b3-theme-on-surface);
+  opacity: 0.6;
+}
+
+/* ============================================================
+ * 发布弹窗:笔记属性
+ * front-matter 的值来自文档的「笔记属性」,这里只读展示 ——
+ * 排版照着思源右侧那块属性面板来:行首一枚小图标、键名、值,
+ * 没写值的显示灰字「没有值」,不加额外的「来源」列
+ * ============================================================ */
+
+.LightgardenMeta {
+  border: 1px solid color-mix(in srgb, var(--b3-border-color) 60%, transparent);
+  border-radius: 10px;
+  background: var(--Lightgarden-inset-bg, color-mix(in srgb, var(--b3-border-color) 10%, var(--b3-theme-background)));
+  overflow: hidden;
+}
+
+.LightgardenMeta__row {
+  position: relative;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  /* 右边多留一截给行尾那个「···」,悬停时它冒出来就不会压到值上 */
+  padding: 8px 34px 8px 12px;
+  transition: background-color 0.12s ease;
+}
+
+/* 行尾的「···」:平时藏着,悬停/聚焦这一行才露出来,点它弹和右键一样的菜单 ——
+   思源原生没有这个按钮,但没有它就得靠用户自己猜「这里要右键」 */
+.LightgardenMeta__more {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--b3-theme-on-surface);
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease, background-color 0.12s ease, color 0.12s ease;
+}
+
+.LightgardenMeta__row:hover .LightgardenMeta__more,
+.LightgardenMeta__row:focus-within .LightgardenMeta__more {
+  opacity: 0.65;
+  pointer-events: auto;
+}
+
+.LightgardenMeta__more:hover {
+  opacity: 1;
+  background: color-mix(in srgb, var(--b3-border-color) 80%, transparent);
+  color: var(--b3-theme-on-background);
+}
+
+.LightgardenMeta__more .LightgardenIcon {
+  width: 14px;
+  height: 14px;
+}
+
+.LightgardenMeta__row:hover {
+  background: var(--b3-list-hover);
+}
+
+/* 聚焦到这一行的输入框上时,高亮同样交给整行 ——
+   这样光标就在文字位置,行里不会多出一个输入框边框 */
+.LightgardenMeta__row:focus-within {
+  background: var(--b3-list-hover);
+}
+
+/* 行与行之间画 1px 细线:一律用 border,不要 height:1px + background
+   (150% 缩放下后者会摊成 2px) */
+.LightgardenMeta__row:not(:last-child) {
+  border-bottom: 1px solid color-mix(in srgb, var(--b3-border-color) 35%, transparent);
+}
+
+/* 行首图标:与思源属性面板同一套(自定义属性 ≡ / 标签) */
+.LightgardenMeta__icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  width: 16px;
+  height: 16px;
+  color: var(--b3-theme-on-surface);
+  opacity: 0.5;
+  transform: translateY(3px);
+}
+
+.LightgardenMeta__icon .LightgardenIcon {
+  width: 16px;
+  height: 16px;
+}
+
+.LightgardenMeta__key {
+  flex: none;
+  width: 84px;
+  font-size: calc(var(--b3-font-size) - 1px);
+  line-height: 1.6;
+  color: var(--b3-theme-on-background);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 值就是个输入框:平时看着和普通文本一样,连聚焦时也不画自己的框 ——
+   悬停 / 聚焦都只让**整行**亮一层(见 .LightgardenMeta__row 的 :hover / :focus-within),
+   和思源那块面板一样自然,不会看着「行里还套着个框」 */
+.LightgardenMeta__input {
+  flex: 1;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--b3-theme-on-background);
+  font-family: inherit;
+  font-size: calc(var(--b3-font-size) - 1px);
+  line-height: 1.6;
+  outline: none;
+}
+
+.LightgardenMeta__input::placeholder {
+  color: var(--b3-theme-on-surface);
+  opacity: 0.45;
+}
+
+.LightgardenMeta__input:focus {
+  background: transparent;
+}
+
+.LightgardenMeta__input:disabled {
+  opacity: 0.55;
+}
+
+/* 「添加属性」新增的那一行:属性名格与上面的键名同宽,读起来还是一列 */
+.LightgardenMeta__input--key {
+  flex: none;
+  width: 84px;
+}
+
+/* 底部「添加属性」 */
+.LightgardenMeta__add {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-top: 1px solid color-mix(in srgb, var(--b3-border-color) 35%, transparent);
+  color: var(--b3-theme-on-surface);
+  font-size: calc(var(--b3-font-size) - 1px);
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.LightgardenMeta__add:hover {
+  background: var(--b3-list-hover);
+  color: var(--b3-theme-on-background);
+}
+
+.LightgardenMeta__add .LightgardenIcon {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  margin-left: 1px;
+}
