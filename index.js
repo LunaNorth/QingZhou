@@ -58,11 +58,18 @@
 
   /* 品牌图标:自定义的一株小芽(其余图标全部走思源内置集) */
   const ICON_ID = "iconLightgarden";
+  /* 顶栏标签页图标:轻舟(帆船)。
+     规格照抄思源自己的图标(appearance/icons/litheness/icon.js):那里 230 个 symbol
+     清一色是 viewBox="0 0 24 24" + stroke-width="1.7" + fill:none + currentColor,
+     线条占比 1.7/24 ≈ 7.08%。我们这份用 32 格画布,等比例换算过来就是 **2.27** ——
+     之前写 2(占比 6.25%)比原生细一成多,摆在旁边显"飘",这才是看着不统一的原因。
+     图形撑满 x 2~30(28 格),帆宽 11.8、船身厚 9.4 */
   const ICON_SVG =
-    `<symbol id="${ICON_ID}" viewBox="0 0 32 32">` +
-    `<path d="M15 14h2v16h-2z"/>` +
-    `<path d="M15 16C8.5 16 3.5 11 3 3.5 10.5 4 15.5 9 15 16z"/>` +
-    `<path d="M17 16c0-7 5-12 12-12.5C28.5 11 23.5 16 17 16z"/>` +
+    `<symbol id="${ICON_ID}" viewBox="0 0 32 32" fill="none" stroke="currentColor"` +
+    ` stroke-width="2.27" stroke-linecap="round" stroke-linejoin="round">` +
+    `<path d="M13.8 1.2V19"/>` +
+    `<path d="M17.2 3.6V18.4h11.8z"/>` +
+    `<path d="M2 18.6q14 6 28 0l-4.6 9.6q-9.8 3.4-19.6 0z"/>` +
     `</symbol>`;
 
   /* 默认头像:内联 SVG 渐变方块(与 LiteDo 轻办 同款),未连接或无头像时显示。
@@ -1963,7 +1970,7 @@
       try {
         this.addTopBar({
           icon: ICON_ID,
-          title: `${NAME} · 发布中心`,
+          title: NAME,
           position: "right",
           callback: () => {
             this._rememberActiveDoc();
