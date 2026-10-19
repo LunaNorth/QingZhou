@@ -2,7 +2,7 @@
     "name": "QingZhou",
     "author": "LunaNorth",
     "url": "https://github.com/LunaNorth/QingZhou",
-    "version": "1.0.3",
+    "version": "1.0.4",
     "minAppVersion": "3.3.3",
     "kernels": [
         "all"
@@ -19,8 +19,8 @@
         "zh_CN": "轻舟"
     },
     "description": {
-        "default": "Publish SiYuan documents to Cnblogs or a local Hexo blog — images, front matter and deploy handled.",
-        "zh-CN": "把思源文档发布到博客园或本地 Hexo 博客,图片、front-matter 与部署一并处理。"
+        "default": "Publish SiYuan documents to Cnblogs or a local Hexo blog",
+        "zh-CN": "把思源文档发布到博客园或本地 Hexo 博客"
     },
     "readme": {
         "default": "README.md",

@@ -58,7 +58,8 @@
   border-right: 1px solid color-mix(in srgb, var(--b3-border-color) 60%, transparent);
 }
 
-/* 头像:40x40 圆角方块;未连接 / 无头像时显示默认渐变图 */
+/* 头像:40x40 圆角方块;未连接 / 无头像时显示默认渐变图。
+   纯展示元素,不参与点击:光标是箭头,也没有 hover 反馈 */
 .LightgardenSidebar__avatar {
   width: 40px;
   height: 40px;
@@ -66,7 +67,8 @@
   margin-bottom: 20px;
   border-radius: 6px;
   overflow: hidden;
-  cursor: pointer;
+  /* 纯展示,不可点:光标保持箭头,免得看着像按钮 */
+  cursor: default;
   user-select: none;
   box-shadow: var(--b3-point-shadow);
   background: linear-gradient(135deg, var(--b3-theme-primary) 0%, var(--b3-theme-secondary) 100%);
@@ -2907,6 +2909,8 @@
   position: fixed;
   z-index: 10050;
   max-height: 264px;
+  /* 值太长时整个浮层别撑破窗口,宽度跟着输入框但给个上限 */
+  max-width: min(420px, 88vw);
   overflow-y: auto;
   padding: 6px 0;
   border-radius: 10px;
@@ -2928,12 +2932,32 @@
   line-height: 1.6;
   text-align: left;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   cursor: pointer;
   transition: background-color 0.12s ease;
 }
 
 .LightgardenSuggest__item:hover {
   background: var(--b3-list-hover);
+}
+
+/* 键盘 ↑↓ 挪到哪一项就亮哪一项(和鼠标悬停同一套底色) */
+.LightgardenSuggest__item.is-active {
+  background: var(--b3-list-hover);
+}
+
+/* 已经在值里的那一项:改成主色并在右侧打勾,一眼看出还差哪些没选 */
+.LightgardenSuggest__item--on {
+  color: var(--b3-theme-primary);
+}
+
+.LightgardenSuggest__item--on::after {
+  content: "✓";
+  float: right;
+  margin-left: 14px;
+  font-size: 12px;
+  opacity: 0.9;
 }
 
 .LightgardenSuggest__empty {

@@ -1772,6 +1772,41 @@
     });
   }
 
+  /* 探活 PicGo 的 HTTP 服务。
+     PicGo 的服务只注册了 POST /upload,压根没有 GET 心跳接口 ——
+     所以早先这里打 /heartbeat,服务明明开着也只会拿到 404,
+     被当成「响应异常」报出来(发布其实一点问题没有)。
+     现在改用两条都不会真的触发上传的请求:
+       1) OPTIONS 预检:PicGo 的 cors 中间件对任何路径都回 200,
+          还会带 access-control-allow-methods: POST,GET,OPTIONS,一眼认得出是它;
+       2) 兜底 GET /heartbeat:能收到任何状态码(哪怕 404)也说明端口上有服务在跑。
+     顺带给 3 秒超时,免得地址填错时点「检测」一直转圈 */
+  async function picgoProbeServer(server) {
+    const base = String(server || "").trim().replace(/\/+$/, "") || PICGO_SERVER_DEFAULT;
+    const probe = async (url, init) => {
+      if (typeof AbortController === "undefined") {
+        try { return await fetch(url, init); } catch (e) { return null; }
+      }
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => { try { ctrl.abort(); } catch (e) { /* 忽略 */ } }, 3000);
+      try {
+        return await fetch(url, Object.assign({}, init, { signal: ctrl.signal }));
+      } catch (e) {
+        return null;
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+    const pre = await probe(`${base}/upload`, { method: "OPTIONS" });
+    if (pre) {
+      const allow = String(pre.headers.get("access-control-allow-methods") || "");
+      return { online: true, identified: !!pre.ok && /POST/i.test(allow) };
+    }
+    const beat = await probe(`${base}/heartbeat`, { method: "GET" });
+    if (beat) return { online: true, identified: beat.status === 200 };
+    return { online: false, identified: false };
+  }
+
   /* 路径体检(设置页那个「检测」按钮):逐项给出结论,让用户一眼看出哪里没填对。
      PicGo 那条要发请求,所以这里是 async */
   async function hexoCheckEnv(data) {
@@ -1806,12 +1841,15 @@
     if (String((data && data.hexoImageMode) || "") === "picgo") {
       const server = String((data && data.hexoPicgoServer) || "").trim() || PICGO_SERVER_DEFAULT;
       const exe = String((data && data.hexoPicgoPath) || "").trim();
-      try {
-        const res = await fetch(`${server.replace(/\/+$/, "")}/heartbeat`, { method: "GET" });
-        items.push(res && res.status === 200
-          ? { ok: true, text: `PicGo 服务可用:${server}` }
-          : { ok: false, text: `PicGo 服务响应异常(${res && res.status}):${server}` });
-      } catch (e) {
+      const probe = await picgoProbeServer(server);
+      if (probe.online) {
+        items.push({
+          ok: true,
+          text: probe.identified
+            ? `PicGo 服务可用:${server}`
+            : `端口 ${server} 上有服务在应答,确认下地址没填错即可`,
+        });
+      } else {
         items.push({
           ok: !!exe,
           text: exe
@@ -2187,10 +2225,9 @@
       });
     }
 
-    /* 侧栏顶部的头像:连接后显示博客园头像,否则显示默认渐变头像;
-       点击一律进设置页(换令牌 / 查看账号都在那儿) */
-    /* 自定义头像的访问地址。思源把 <工作空间>/data/public 挂成 /public/,
-       末尾带个时间戳是为了换头像之后不被浏览器缓存住 */
+    /* 侧栏顶部头像的地址:自己设的 > 博客园账号带的 > 默认渐变图。
+       思源把 <工作空间>/data/public 挂成 /public/,末尾带个时间戳是为了
+       换头像之后不被浏览器缓存住 */
     _avatarUrl() {
       const rel = String(this.data.avatarPath || "").trim();
       if (!rel) return "";
@@ -2256,6 +2293,10 @@
       showMessage(`${NAME}:已恢复默认头像`);
     }
 
+    /* 侧栏顶部的头像:连接后显示博客园头像,否则显示默认渐变头像。
+       它只是个「身份展示」,不做任何交互 —— 点击不跳转、不切视图,
+       title 也只报是谁,别再写「点击前往设置」引着人去点
+       (换令牌 / 换头像都在底部齿轮里的设置页) */
     _paintAccount() {
       const box = this._ui.root && this._ui.root.querySelector('[data-role="account"]');
       if (!box) return;
@@ -2265,12 +2306,13 @@
          插件现在两个平台都支持,不该再被博客园头像绑死 */
       const custom = this._avatarUrl();
       box.title = custom
-        ? "自定义头像 · 点击前往设置"
+        ? "自定义头像"
         : (on
-          ? `${user.displayName}${user.blogApp ? `(${user.blogApp})` : ""} · 点击前往设置`
-          : "未设置头像 · 点击前往设置");
-      box.innerHTML = `<img src="${escHtml(custom || (on && user.avatar ? fixUrl(user.avatar) : DEFAULT_AVATAR))}" alt="">`;
-      box.onclick = () => this._switchView("settings");
+          ? `${user.displayName}${user.blogApp ? `(${user.blogApp})` : ""}`
+          : "未设置头像");
+      box.innerHTML = `<img src="${escHtml(custom || (on && user.avatar ? fixUrl(user.avatar) : DEFAULT_AVATAR))}" alt="" draggable="false">`;
+      /* 纯展示:不挂 click,点击不给任何反馈(也不跳设置页) */
+      box.onclick = null;
     }
 
     /* 视图切换只翻转类名,不重建 DOM。
@@ -2897,6 +2939,10 @@
       mask.querySelectorAll("[data-meta-attr]").forEach((input) => {
         input.addEventListener("change", () => this._commitMetaAttr(input));
         input.addEventListener("keydown", (e) => {
+          /* 候选浮层开着时,Enter / Esc 归浮层用(选中 / 收起),
+             不然这里会先把输入框 blur 掉,列表跟着一起没了 */
+          const s = this._ui.suggest;
+          if (s && s.inputEl === input) return;
           if (e.key === "Enter") { e.preventDefault(); input.blur(); }
           if (e.key === "Escape") { input.value = input.dataset.orig || ""; input.blur(); }
         });
@@ -2932,22 +2978,43 @@
           this._ui.form.title = headTitle.value;
         });
       }
-      /* 标签 / 分类:点进去就弹已有值的候选,省得每次手打 */
+      /* 标签 / 分类:点进去就弹已有值的候选,省得每次手打。
+         blur 那条得记住「是谁开的」:候选层可能在 150ms 内被换成了另一个输入框的,
+         直接调 _closeSuggest() 会把新开的那个也一起收掉 —— 这就是
+         「点一下有、点一下又收回」的根儿 */
       mask.querySelectorAll("[data-suggest]").forEach((input) => {
         input.addEventListener("focus", () => { this._openSuggest(input); });
-        input.addEventListener("blur", () => { setTimeout(() => this._closeSuggest(), 150); });
-        input.addEventListener("keydown", (e) => {
-          if (e.key === "Escape") this._closeSuggest();
+        /* 已经聚焦时再点一下不会再触发 focus(按 Esc 收起后想再打开就是这种情况),
+           所以点击也补一次「没开就开」 */
+        input.addEventListener("click", () => this._focusSuggestInput(input));
+        input.addEventListener("blur", () => {
+          const mine = this._ui.suggest;
+          if (!mine || mine.inputEl !== input) return;
+          setTimeout(() => {
+            if (this._ui.suggest === mine) this._closeSuggest();
+          }, 150);
         });
       });
       /* 右键绑在整行上:图标、键名、值上点右键都出菜单(和思源那块面板一样);
          行尾那个「···」是给不想记右键的人准备的显式入口,点它出同一个菜单 */
       mask.querySelectorAll(".LightgardenMeta__row").forEach((row) => {
         const input = row.querySelector("[data-meta-attr]");
-        if (!input) return;
-        row.addEventListener("contextmenu", (e) => {
-          e.preventDefault();
-          this._openMetaMenu(e, input);
+        const anyInput = input || row.querySelector("[data-meta-title]");
+        if (input) {
+          row.addEventListener("contextmenu", (e) => {
+            e.preventDefault();
+            this._openMetaMenu(e, input);
+          });
+        }
+        if (!anyInput) return;
+        /* 点行内任意位置(图标 / 键名 / 值右边那片空白)都当点进输入框 ——
+           与思源属性面板的习惯一致,也省得瞄着那条细输入框点 */
+        row.addEventListener("mousedown", (e) => {
+          if (e.button !== 0) return;                 /* 右键交给 contextmenu */
+          if (e.target === anyInput) return;          /* 输入框自己也交给它自己 */
+          if (e.target.closest("button")) return;     /* 行尾「···」有它自己的活 */
+          e.preventDefault();                         /* 别把行当成可以拖选文字的区域 */
+          this._focusSuggestInput(anyInput);
         });
       });
       mask.querySelectorAll('[data-role="meta-more"]').forEach((btn) => {
@@ -2966,11 +3033,22 @@
     /* 标签候选:思源里所有的 #标签#,从 blocks.tag 里拆出来 */
     async _loadTagPool() {
       if (Array.isArray(this._ui.tagPool)) return this._ui.tagPool;
-      const rows = await sqlQuery("SELECT tag FROM blocks WHERE tag <> '' LIMIT 3000").catch(() => []);
       const set = new Set();
+      const rows = await sqlQuery("SELECT tag FROM blocks WHERE tag <> '' LIMIT 3000").catch(() => []);
       (rows || []).forEach((r) => {
         String((r && r.tag) || "").split(/\s+/).forEach((t) => {
           const v = t.replace(/^#+|#+$/g, "").trim();
+          if (v) set.add(v);
+        });
+      });
+      /* 以前写进 front-matter 的标签也算历史值:有些文档只在「笔记属性」里
+         写 tags,正文里一个 #标签# 都没打,光扫 blocks.tag 会漏掉它们 */
+      const attrs = await sqlQuery(
+        "SELECT value FROM attributes WHERE name IN ('custom-tags', 'tags') LIMIT 500"
+      ).catch(() => []);
+      (attrs || []).forEach((r) => {
+        String((r && r.value) || "").split(/[,，]/).forEach((t) => {
+          const v = t.trim();
           if (v) set.add(v);
         });
       });
@@ -2978,21 +3056,24 @@
       return this._ui.tagPool;
     }
 
-    /* 分类候选:博客园那套分类 + 用户以前填过的(data.catCache)。
-       没连博客园的话,退一步去问思源:所有文档里 custom-categories 用过的值 */
+    /* 分类候选:博客园那套分类 + 用户以前填过的(data.catCache)+
+       思源文档里 custom-categories 用过的值(没连博客园时全靠它)。
+       注意博客园返回的字段是 title / categoryName,不是 name ——
+       只认 name 会让这一列永远是空的 */
     async _loadCatPool() {
       const set = new Set();
-      (this._ui.cats || []).forEach((c) => { if (c && c.name) set.add(c.name); });
+      (this._ui.cats || []).forEach((c) => {
+        const v = c && (c.title || c.categoryName || c.name);
+        if (v) set.add(String(v));
+      });
       Object.keys(this.data.catCache || {}).forEach((k) => { if (k) set.add(k); });
-      if (!(this._ui.cats || []).length) {
-        const rows = await sqlQuery("SELECT value FROM attributes WHERE name = 'custom-categories' LIMIT 500").catch(() => []);
-        (rows || []).forEach((r) => {
-          String((r && r.value) || "").split(/[,，]/).forEach((t) => {
-            const v = t.trim();
-            if (v) set.add(v);
-          });
+      const rows = await sqlQuery("SELECT value FROM attributes WHERE name = 'custom-categories' LIMIT 500").catch(() => []);
+      (rows || []).forEach((r) => {
+        String((r && r.value) || "").split(/[,，]/).forEach((t) => {
+          const v = t.trim();
+          if (v) set.add(v);
         });
-      }
+      });
       return [...set].sort((a, b) => a.localeCompare(b, "zh"));
     }
 
@@ -3028,46 +3109,90 @@
       return out.sort((a, b) => a.localeCompare(b, "zh"));
     }
 
-    /* 标签 / 分类的候选浮层:点输入框就弹出来,边打边过滤,点一项填进去。
-       挂在 body 上、用 fixed 定位 —— 卡片所在的滚动容器会把浮层裁掉 */
+    /* 「点这一格就该看候选」的统一入口:没聚焦就先聚焦(focus 事件会去开浮层),
+       已经聚焦但浮层不在(按 Esc 收起过)就再开一次 */
+    _focusSuggestInput(input) {
+      if (!input) return;
+      if (document.activeElement !== input) { input.focus(); return; }
+      const s = this._ui.suggest;
+      if (!s || s.inputEl !== input) this._openSuggest(input);
+    }
+
+    /* 标签 / 分类的候选浮层:点输入框(或整行)就弹出来,边打边过滤,点一项填进去。
+       挂在 body 上、用 fixed 定位 —— 卡片所在的滚动容器会把浮层裁掉。
+       三处讲究:
+       1) 先把空壳挂出来再去读候选池:池子要过一趟 SQL(几十到几百毫秒),
+          按老写法这期间界面上什么都没有,看着就像「点了没反应」;
+       2) 读池子期间用户可能又点了别的输入框,回来要认一下还是不是自己那一轮,
+          否则会把后来的那个浮层的内容写串;
+       3) 下方放不下就往上翻 —— 笔记属性卡在弹窗靠底部的位置,不然列表会掉到窗口外 */
     async _openSuggest(input) {
       const kind = input.getAttribute("data-suggest");
       if (!kind) return;
       this._closeSuggest();
       /* 标签 / 分类是多值(逗号分隔,选一项就追加);仓库目录是单值(选一项就替换) */
       const multi = kind === "tags" || kind === "categories";
-      const pool = kind === "tags" ? await this._loadTagPool()
-        : kind === "categories" ? await this._loadCatPool()
-        : this._scanRepoDirs();
-      if (!pool.length || !input.isConnected) return;
 
       const box = document.createElement("div");
       box.className = "LightgardenSuggest";
+      box.innerHTML = `<div class="LightgardenSuggest__empty">正在读取…</div>`;
+      document.body.appendChild(box);
+      /* 这一轮的凭据:异步回来时靠它判断自己有没有被顶掉 */
+      const round = { box: box, inputEl: input };
+      this._ui.suggest = round;
+
+      const put = () => {
+        const r = input.getBoundingClientRect();
+        const gap = 4;
+        const h = box.offsetHeight || 0;
+        const below = window.innerHeight - r.bottom - gap;
+        box.style.left = Math.round(r.left) + "px";
+        box.style.minWidth = Math.round(r.width) + "px";
+        if (h > below && (r.top - gap) > below) {
+          box.style.top = "auto";
+          box.style.bottom = Math.round(window.innerHeight - r.top + gap) + "px";
+        } else {
+          box.style.bottom = "auto";
+          box.style.top = Math.round(r.bottom + gap) + "px";
+        }
+      };
+      round.put = put;
+      put();
+
+      let pool = [];
+      try {
+        pool = kind === "tags" ? await this._loadTagPool()
+          : kind === "categories" ? await this._loadCatPool()
+          : this._scanRepoDirs();
+      } catch (e) {
+        pool = [];
+      }
+      /* 这一轮已经被后来的一次点击顶掉,或者卡片被重绘了 —— 什么都别做 */
+      if (this._ui.suggest !== round) return;
+      if (!input.isConnected) { this._closeSuggest(); return; }
+
       /* 只拿最后一个片段来过滤:值可能是「WPF, 示例标签」这种多值,
          拿整串去匹配只会把候选全滤掉;一打开先列全部,开始打字才收 */
       const lastSeg = (v) => String(v || "").split(/[,，]/).pop().trim();
+      const chosen = () => String(input.value || "").split(/[,，]/).map((x) => x.trim()).filter(Boolean);
+      const items = () => Array.from(box.querySelectorAll(".LightgardenSuggest__item"));
+      let active = -1;
       const render = (kw) => {
         const k = String(kw || "").toLowerCase();
-        const list = pool.filter((t) => !k || t.toLowerCase().indexOf(k) >= 0).slice(0, 40);
+        const cur = multi ? chosen() : [];
+        const list = pool.filter((t) => !k || t.toLowerCase().indexOf(k) >= 0).slice(0, 60);
         box.innerHTML = list.length
-          ? list.map((t) => `<button type="button" class="LightgardenSuggest__item" data-v="${escHtml(t)}">${escHtml(t)}</button>`).join("")
-          : `<div class="LightgardenSuggest__empty">没有匹配的</div>`;
+          ? list.map((t) => `<button type="button" class="LightgardenSuggest__item${cur.includes(t) ? " LightgardenSuggest__item--on" : ""}" data-v="${escHtml(t)}" title="${escHtml(t)}">${escHtml(t)}</button>`).join("")
+          : `<div class="LightgardenSuggest__empty">${pool.length
+            ? "没有匹配的"
+            : (kind === "tags" ? "还没有历史标签,直接输入就行"
+              : kind === "categories" ? "还没有历史分类,直接输入就行"
+              : "这个目录下还没有子文件夹")}</div>`;
+        active = -1;
+        put();
       };
-      render("");
-      document.body.appendChild(box);
-      const put = () => {
-        const r = input.getBoundingClientRect();
-        box.style.left = Math.round(r.left) + "px";
-        box.style.top = Math.round(r.bottom + 4) + "px";
-        box.style.minWidth = Math.round(r.width) + "px";
-      };
-      put();
 
-      /* mousedown 拦一下:不然点选项的瞬间输入框先失焦,浮层就没了 */
-      box.addEventListener("mousedown", (e) => e.preventDefault());
-      box.addEventListener("click", (e) => {
-        const btn = e.target.closest(".LightgardenSuggest__item");
-        if (!btn) return;
+      const pick = (btn) => {
         const v = btn.getAttribute("data-v") || "";
         if (!multi) {
           /* 仓库目录这种单值:直接替换,然后触发 input 让「将写入 …」的预览跟着走 */
@@ -3076,22 +3201,65 @@
           input.dispatchEvent(new Event("input", { bubbles: true }));
           return;
         }
-        const cur = String(input.value || "").split(/[,，]/).map((x) => x.trim()).filter(Boolean);
-        if (!cur.includes(v)) cur.push(v);
-        input.value = cur.join(", ");
-        /* 故意不关浮层:可以连着选好几个标签 */
-        this._commitMetaAttrQuiet(input);
+        const cur = chosen();
+        if (!cur.includes(v)) {
+          cur.push(v);
+          input.value = cur.join(", ");
+          this._commitMetaAttrQuiet(input);
+        }
+        /* 点一下 = 选好一个就收起:值已经落到输入框里了,再开一层挡着下面的行反而碍事
+           (要连选几个就再点一下那一格,候选还在) */
+        this._closeSuggest();
+      };
+
+      /* mousedown 拦一下:不然点选项的瞬间输入框先失焦,浮层就没了 */
+      box.addEventListener("mousedown", (e) => e.preventDefault());
+      box.addEventListener("click", (e) => {
+        const btn = e.target.closest(".LightgardenSuggest__item");
+        if (btn) pick(btn);
       });
 
+      /* 键盘:↑↓ 挪高亮,回车填入,Esc 收起 —— 手不离键盘也能选。
+         回车落在没高亮的地方时,按老规矩「确认这一格」:收起浮层 + 失焦,
+         由 change 去写回属性(不然这一下会被上面的守卫吞掉) */
+      const onKey = (e) => {
+        if (e.key === "Escape") { e.preventDefault(); this._closeSuggest(); return; }
+        const list = items();
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+          if (!list.length) return;
+          e.preventDefault();
+          active = e.key === "ArrowDown"
+            ? (active + 1) % list.length
+            : (active <= 0 ? list.length - 1 : active - 1);
+          list.forEach((el, i) => el.classList.toggle("is-active", i === active));
+          try { list[active].scrollIntoView({ block: "nearest" }); } catch (err) { /* 忽略 */ }
+          return;
+        }
+        if (e.key === "Enter") {
+          e.preventDefault();
+          if (list.length && active >= 0) { pick(list[active]); return; }
+          this._closeSuggest();
+          input.blur();
+        }
+      };
       const onInput = () => render(lastSeg(input.value));
       input.addEventListener("input", onInput);
-      this._ui.suggest = { box: box, inputEl: input, onInput: onInput, put: put };
+      input.addEventListener("keydown", onKey);
+      /* 弹窗正文是滚动容器,滚的时候浮层得跟着走,别悬在原地 */
+      const onScroll = () => put();
+      window.addEventListener("scroll", onScroll, true);
+      round.onInput = onInput;
+      round.onKey = onKey;
+      round.onScroll = onScroll;
+      render("");
     }
 
     _closeSuggest() {
       const s = this._ui.suggest;
       if (!s) return;
       if (s.onInput && s.inputEl) s.inputEl.removeEventListener("input", s.onInput);
+      if (s.onKey && s.inputEl) s.inputEl.removeEventListener("keydown", s.onKey);
+      if (s.onScroll) window.removeEventListener("scroll", s.onScroll, true);
       if (s.box && s.box.parentNode) s.box.parentNode.removeChild(s.box);
       this._ui.suggest = null;
     }
@@ -3303,6 +3471,9 @@
 
     /* 把用过的分类记进本地候选表:下次点 categories 直接能选,不用重打 */
     _rememberCats(key, value) {
+      /* 标签的池子是整库扫出来缓存在内存里的:自己刚写的值要让它作废,
+         下次打开重新扫一遍,不然刚加的标签在自己的候选里都找不到 */
+      if (key === "custom-tags") { this._ui.tagPool = null; return; }
       if (key !== "custom-categories" || !value) return;
       const cache = this.data.catCache = this.data.catCache || {};
       value.split(/[,，]/).map((x) => x.trim()).filter(Boolean).forEach((n) => { cache[n] = Date.now(); });
