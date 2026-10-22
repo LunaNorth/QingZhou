@@ -144,6 +144,9 @@
     hexoImageMode: "picgo",
     hexoPicgoServer: "http://127.0.0.1:36677",
     hexoPicgoPath: "",
+    /* 设置里的「常驻属性」总开关:关掉后既写不进 front-matter,
+       发布弹窗的「笔记属性」里也不再显示那一截 */
+    hexoFixedAttrsOn: true,
   };
 
   /* 本地图片的处理方式(设置页分段控件 + 发布弹窗里的说明共用一份文案) */
@@ -235,6 +238,14 @@
             title: "作者",
             desc: "写进 front-matter 的 author。文档「笔记属性」里自己写了 author 就以文档为准;其余字段(date / tags / categories / cover / abbrlink…)全部来自文档属性,不在这里配。" },
         ] },
+        { title: "常驻属性", items: [
+          { key: "hexoFixedAttrsOn", type: "toggle",
+            title: "启用常驻属性",
+            desc: "常驻属性 = 每篇文章都会带上的 front-matter 字段(比如 top / mathjax / sticky)。关掉它,发布弹窗的「笔记属性」里不再显示这几行,也不会写进文章 —— 只是暂时收起,配置都还在。" },
+          { key: "hexoFixedAttrs", type: "attrs", block: true,
+            title: "属性列表",
+            desc: "这里加的属性和发布弹窗里「添加属性」加的写法一样,区别是它对每一篇都生效,不用逐篇填。值可以留空 —— 留空时发布弹窗里那一行显示成「没有值」,等哪篇要用再就地填。文档里自己写了同名属性时以文档为准。" },
+        ] },
         { title: "发布行为", items: [
           { key: "hexoImageMode", type: "select", options: HEXO_IMG_MODES,
             title: "本地图片处理",
@@ -314,6 +325,22 @@
   /* 空态:图标 + 文案 */
   function lgEmpty(icon, text) {
     return `<div class="LightgardenEmpty">${lgIcon(icon, "LightgardenEmpty__icon")}<span>${escHtml(text)}</span></div>`;
+  }
+
+  /* 头像占位:中文取首字、英文取首字母(大写)。
+     色相按昵称算一个固定值,同一个账号每次都是同一个颜色 ——
+     拿不到头像时也不至于顶一块灰方块 */
+  function avatarInitial(name) {
+    const s = String(name || "").trim();
+    if (!s) return "?";
+    const ch = [...s][0];
+    return /[a-z]/i.test(ch) ? ch.toUpperCase() : ch;
+  }
+
+  function avatarHue(name) {
+    let h = 0;
+    for (const ch of String(name || "?")) h = (h * 31 + ch.codePointAt(0)) % 360;
+    return h;
   }
 
   /* 复制到剪贴板:优先 navigator.clipboard,失败回落 execCommand */
@@ -426,6 +453,130 @@
     return out.replace(/^\s+/, "");
   }
 
+  /* ============================================================
+   * Markdown → HTML(发博客园时用)
+   *
+   * 博客园 MetaWeblog 的 description 是按 HTML 存的:直接丢 Markdown 原文,
+   * 换行会被 HTML 折叠,标题 / 表格 / 代码块全变成字面量,整篇糊成一大段。
+   * 所以发送前先转成 HTML —— 优先用内核自己的 Lute(/api/lute/md2html),
+   * 渲染结果和思源里看到的一致;内核没这个接口时退回下面的简版转换。
+   * ============================================================ */
+
+  async function mdToHtml(md) {
+    const text = String(md || "");
+    if (!text.trim()) return "";
+    try {
+      const data = await kernelJson("/api/lute/md2html", { markdown: text });
+      if (data && typeof data.html === "string" && data.html.trim()) {
+        /* Lute 会给每个块挂上思源的 id / updated 属性,博客园用不上,去掉更干净 */
+        return data.html.replace(/\s+id="[^"]*"/g, "").replace(/\s+updated="[^"]*"/g, "");
+      }
+    } catch (e) {
+      console.warn(`${NAME}:内核 md2html 不可用,改用内置转换`, e);
+    }
+    return mdToHtmlSimple(text);
+  }
+
+  /* 简版 Markdown → HTML:只为「内核没有 md2html」这种老版本兜底,
+     覆盖标题 / 列表 / 引用 / 代码块 / 表格 / 分隔线 / 常用行内标记,不做嵌套的花活 */
+  function mdToHtmlSimple(md) {
+    const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    const inline = (s) => esc(s)
+      .replace(/`([^`]+)`/g, "<code>$1</code>")
+      .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+      .replace(/(^|[^*])\*([^*\s][^*]*)\*/g, "$1<em>$2</em>")
+      .replace(/!\[([^\]]*)\]\(([^)\s]+)[^)]*\)/g, '<img alt="$1" src="$2">')
+      .replace(/\[([^\]]+)\]\(([^)\s]+)[^)]*\)/g, '<a href="$2">$1</a>')
+      .replace(/~~([^~]+)~~/g, "<del>$1</del>");
+
+    const lines = String(md || "").split(/\r?\n/);
+    const out = [];
+    let i = 0;
+    const isTableSep = (s) => /^\s*\|?[\s:-]*-[\s|:-]*$/.test(s) && s.includes("-");
+
+    while (i < lines.length) {
+      const line = lines[i];
+
+      /* 围栏代码块 */
+      const fence = line.match(/^\s*```\s*([\w+#-]*)\s*$/);
+      if (fence) {
+        const lang = fence[1];
+        const buf = [];
+        i++;
+        while (i < lines.length && !/^\s*```/.test(lines[i])) buf.push(lines[i++]);
+        i++; /* 跳过收尾的 ``` */
+        out.push(`<pre><code${lang ? ` class="language-${esc(lang)}"` : ""}>${esc(buf.join("\n"))}</code></pre>`);
+        continue;
+      }
+
+      if (!line.trim()) { i++; continue; }
+
+      const h = line.match(/^(#{1,6})\s+(.*)$/);
+      if (h) {
+        const lv = h[1].length;
+        out.push(`<h${lv}>${inline(h[2])}</h${lv}>`);
+        i++;
+        continue;
+      }
+
+      if (/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(line)) { out.push("<hr>"); i++; continue; }
+
+      /* 表格:当前行像表头,下一行是 |---|---| */
+      if (line.includes("|") && i + 1 < lines.length && isTableSep(lines[i + 1])) {
+        const cells = (s) => s.replace(/^\s*\|/, "").replace(/\|\s*$/, "").split("|").map((c) => c.trim());
+        const head = cells(line);
+        i += 2;
+        const rows = [];
+        while (i < lines.length && lines[i].includes("|") && lines[i].trim()) rows.push(cells(lines[i++]));
+        out.push("<table><thead><tr>" + head.map((c) => `<th>${inline(c)}</th>`).join("") + "</tr></thead><tbody>"
+          + rows.map((r) => "<tr>" + r.map((c) => `<td>${inline(c)}</td>`).join("") + "</tr>").join("")
+          + "</tbody></table>");
+        continue;
+      }
+
+      /* 引用:连续的 > 行收成一块 */
+      if (/^\s*>\s?/.test(line)) {
+        const buf = [];
+        while (i < lines.length && /^\s*>\s?/.test(lines[i])) buf.push(lines[i++].replace(/^\s*>\s?/, ""));
+        out.push(`<blockquote><p>${inline(buf.join(" "))}</p></blockquote>`);
+        continue;
+      }
+
+      /* 列表:连续同类标记收成一个列表,缩进 2 空格以上算一层嵌套 */
+      const li = line.match(/^(\s*)([-*+]|\d+[.)])\s+(.*)$/);
+      if (li) {
+        const ordered = /\d/.test(li[2]);
+        const items = [];
+        while (i < lines.length) {
+          const m = lines[i].match(/^(\s*)([-*+]|\d+[.)])\s+(.*)$/);
+          if (!m || /\d/.test(m[2]) !== ordered) break;
+          const depth = Math.min(1, Math.floor(m[1].replace(/\t/g, "  ").length / 2));
+          items.push(`<li>${depth ? "<ul>" : ""}${inline(m[3])}${depth ? "</ul>" : ""}</li>`);
+          i++;
+          /* 列表项里的续行(缩进的不是新条目)按同一项处理 */
+          while (i < lines.length && lines[i].trim() && !/^(\s*)([-*+]|\d+[.)])\s+/.test(lines[i])) {
+            items[items.length - 1] = items[items.length - 1].replace(/<\/li>$/, ` ${inline(lines[i].trim())}</li>`);
+            i++;
+          }
+        }
+        const tag = ordered ? "ol" : "ul";
+        out.push(`<${tag}>${items.join("")}</${tag}>`);
+        continue;
+      }
+
+      /* 普通段落:连续的普通行合成一段 */
+      const buf = [line];
+      i++;
+      while (i < lines.length && lines[i].trim()
+        && !/^\s*(#{1,6}\s|```|>|\s*([-*+]|\d+[.)])\s)/.test(lines[i])
+        && !(lines[i].includes("|") && i + 1 < lines.length && isTableSep(lines[i + 1]))) {
+        buf.push(lines[i++]);
+      }
+      out.push(`<p>${inline(buf.join(" "))}</p>`);
+    }
+    return out.join("\n");
+  }
+
   async function sqlQuery(stmt) {
     const data = await kernelJson("/api/query/sql", { stmt });
     return Array.isArray(data) ? data : [];
@@ -518,6 +669,54 @@
     return set;
   }
 
+  /* front-matter 的标准字段:这些一律由文档属性(或设置里的默认值)提供,
+     「常驻属性」里配了同名的也不认,免得两套规则打架 */
+  const RESERVED_FM_KEYS = new Set(["title", "author", "date", "tags", "categories", "cover"]);
+
+  /* 属性名合法字符:插件自己认的宽口径(字母数字下划线中划线 + 中文),
+     首字符不能是数字。注意这只是「用户能不能输入」的闸门 ——
+     能不能真写进思源,还要看下面 SIYUAN_ATTR_RE */
+  const ATTR_KEY_RE = /^[A-Za-z_\u4e00-\u9fa5][A-Za-z0-9_\u4e00-\u9fa5-]*$/;
+
+  /* 思源内核(v3.8 起)真正接受的属性名:小写字母开头,只含小写字母 / 数字 / 连字符。
+     像 swiper_index 这种带下划线的名字,setBlockAttrs 会被内核直接拒掉
+     (「属性名只能包含小写英文字母、数字和连字符」)。这类名字改由插件自己保管,
+     发布时照样写进 front-matter —— 见 _docExtras / data.docExtras */
+  const SIYUAN_ATTR_RE = /^[a-z][a-z0-9-]*$/;
+
+  /* 这个属性名思源存不下,要走插件侧 */
+  function needLocalAttr(key) {
+    const k = String(key || "").trim().replace(/^custom-/, "");
+    return !!k && !SIYUAN_ATTR_RE.test(k);
+  }
+
+  /* 设置里「常驻属性」的清洗结果:名字空的行跳过,同名只留第一条,
+     标准字段(title / date / tags… )跳过。
+     **值空着也留着** —— 那表示「这一条我配了,但这篇还没填值」,
+     发布弹窗的「笔记属性」里要照常显示成「没有值」,和 tags / cover 那些行一个样 */
+  function fixedAttrRows(data) {
+    const list = Array.isArray(data && data.hexoFixedAttrs) ? data.hexoFixedAttrs : [];
+    const out = [];
+    const seen = new Set();
+    list.forEach((row) => {
+      const key = String((row && row.key) || "").trim().replace(/^custom-/, "").trim();
+      const value = String(row && row.value != null ? row.value : "").trim();
+      if (!key) return;
+      const low = key.toLowerCase();
+      if (RESERVED_FM_KEYS.has(low) || seen.has(low)) return;
+      seen.add(low);
+      out.push({ key: key, value: value });
+    });
+    /* 顺序就按设置里排的那个顺序,不排序 —— 和列表上看到的一致 */
+    return out;
+  }
+
+  /* 真正要写进 front-matter 的那份:值为空的跳过(空的 YAML 键写出来没意义,
+     Hexo 那边也读不到东西),所以它只用于「写文件」与那边的日志计数 */
+  function fixedAttrList(data) {
+    return fixedAttrRows(data).filter((x) => x.value);
+  }
+
   /* 除已知字段之外的自定义属性,原样透传进 front-matter ——
      用户在「笔记属性」里加什么,发布时就写什么(比如 abbrlink:
      他的 permalink 是 posts/:abbrlink.html,abbrlink 得由文档指定) */
@@ -570,8 +769,20 @@
   /* 把一条属性写回文档(值清空 = 让思源删掉这条属性)。
      只回写 custom-* 这些自定义属性,绝不把 title / tags 之类的内置键带回去 ——
      setBlockAttrs 是按 key 合并的,但万一哪个版本做成了整体替换,
-     带上内置键就会连文档标题一起改掉。 */
-  async function saveDocAttr(docId, key, value) {
+     带上内置键就会连文档标题一起改掉。
+
+     写之前要「先读全量 custom-* 再整体写回」,所以两次写入撞在一起就会互相覆盖:
+     比如「添加属性」那一行失焦触发的保存,正好压住发布前 flush 的那一批。
+     这里用一个串行队列把读改写排成一队 —— 谁也别抢谁的中间态。 */
+  let ATTR_SAVE_CHAIN = Promise.resolve();
+  function saveDocAttr(docId, key, value) {
+    const run = () => saveDocAttrNow(docId, key, value);
+    const p = ATTR_SAVE_CHAIN.then(run, run);
+    ATTR_SAVE_CHAIN = p.then(() => {}, () => {});
+    return p;
+  }
+
+  async function saveDocAttrNow(docId, key, value) {
     if (!docId || !key) throw new Error("缺少文档 id 或属性名");
     const cur = await fetchSyncPost("/api/attr/getBlockAttrs", { id: docId });
     const raw = (cur && cur.data) || {};
@@ -718,6 +929,25 @@
 
   async function cnbGetJson(url, pat) {
     return JSON.parse(await cnbRequest("GET", url, pat));
+  }
+
+  /* 头像:MetaWeblog 返回的 blog 对象里根本没有头像字段,只能另想办法。
+     这里用同一枚访问令牌去打开放接口(和老 PAT 客户端同一个 /users/v2):
+     令牌被接受就顺带拿到 Avatar,不被接受(401)就安静跳过 —— 界面会退回首字头像。
+     两个接口的字段风格不同,一并兼容(avatar / Avatar)。 */
+  async function fetchCnbAvatar(token) {
+    const t = sanitizeMetaToken(token);
+    if (!t) return "";
+    const pick = (o) => (o && (o.avatar || o.Avatar || o.avatarUrl || o.AvatarUrl)) || "";
+    for (const url of [`${API_OPEN}/users/v2`, `${API_OPEN}/users`]) {
+      try {
+        const av = pick(JSON.parse(await cnbRequest("GET", url, t)));
+        if (av) return fixUrl(String(av));
+      } catch (e) {
+        /* 401 / 网络问题都当「这条路走不通」,继续试下一个 */
+      }
+    }
+    return "";
   }
 
   /* 账号信息:验证 PAT 是否可用,同时拿到博客地址(blogApp)。
@@ -978,8 +1208,17 @@
       .replace(/'/g, "&apos;");
   }
 
+  /* XML-RPC 里有些参数要的是 <base64> 而不是 <string>(MetaWeblog 的
+     newMediaObject.bits 就是二进制)—— 用一个显式标记包一下,
+     否则 xmlRpcValue 会按普通字符串发出去,服务端解出来是 0 字节,
+     博客园就回「请不要上传空文件」 */
+  function xmlRpcBase64(b64) {
+    return { __xmlRpcRaw: `<base64>${String(b64 || "")}</base64>` };
+  }
+
   function xmlRpcValue(value) {
     if (value == null) return "<nil/>";
+    if (typeof value === "object" && typeof value.__xmlRpcRaw === "string") return value.__xmlRpcRaw;
     if (typeof value === "boolean") return `<boolean>${value ? 1 : 0}</boolean>`;
     if (typeof value === "number") {
       return Number.isInteger(value) ? `<int>${value}</int>` : `<double>${value}</double>`;
@@ -1042,7 +1281,15 @@
     }
   }
 
-  function parseXmlRpcResponse(text) {
+  /* 博客园对「自己没实现的 XML-RPC 方法」不会回 -32601,而是统一抛
+     faultCode=1 + "Failed to handle XmlRpcService call"。这是方法不存在,
+     既不是网络问题也不是令牌问题,必须单独标出来,否则会被当成一般错误
+     直接暴露给用户(也挡住调用方的降级重试)。 */
+  function isUnsupportedRpcFault(message) {
+    return /Failed to handle XmlRpcService call|does not implement|unknown method/i.test(String(message || ""));
+  }
+
+  function parseXmlRpcResponse(text, method) {
     const Parser = (typeof DOMParser === "function" ? DOMParser : window.DOMParser);
     if (!Parser) throw new Error("当前环境不支持 XML-RPC 响应解析");
     const doc = new Parser().parseFromString(String(text || ""), "text/xml");
@@ -1055,10 +1302,17 @@
         String(n.localName || n.nodeName || "").toLowerCase() === "value");
       const detail = value ? parseXmlRpcValue(value) : {};
       const code = Number(detail && detail.faultCode);
-      const message = detail && detail.faultString ? String(detail.faultString) : "MetaWeblog 请求失败";
+      const raw = detail && detail.faultString ? String(detail.faultString) : "MetaWeblog 请求失败";
+      const unsupported = isUnsupportedRpcFault(raw);
+      const message = unsupported && method
+        ? `博客园没有实现 ${method} 接口`
+        : raw;
       const e = new Error(message);
-      e.authFailed = code === 401 || code === 403 || code === -32602 ||
-        /认证|授权|密码|令牌|登录|unauthor|forbidden|password|token|login/i.test(message);
+      e.faultString = raw;
+      e.faultCode = Number.isFinite(code) ? code : 0;
+      e.unsupported = unsupported;
+      e.authFailed = !unsupported && (code === 401 || code === 403 || code === -32602 ||
+        /认证|授权|密码|令牌|登录|unauthor|forbidden|password|token|login/i.test(raw));
       throw e;
     }
     const value = doc.getElementsByTagName("value")[0];
@@ -1103,7 +1357,7 @@
       }
     }
     if (!response || response.status >= 400) throw metaAuthError(response && response.status, response && response.text);
-    return parseXmlRpcResponse(response.text);
+    return parseXmlRpcResponse(response.text, method);
   }
 
   function metaBlogApp(url, endpoint) {
@@ -1127,14 +1381,22 @@
     }
     const blog = Array.isArray(blogs) ? blogs[0] : blogs;
     if (!blog || typeof blog !== "object") throw new Error("登录成功但博客园没有返回博客信息");
-    const blogApp = metaBlogApp(blog.url || blog.homepage, auth.endpoint);
+    const blogApp = metaBlogApp(metaPickField(blog, ["url", "homepage", "blogurl"]), auth.endpoint);
+    /* blogid:博客园的 MetaWeblog 要的是「博客地址里那一段」(blogApp),
+       部分实现会回数值 id。服务器没给就用 blogApp 兜底 —— 后面
+       newPost / getCategories / newMediaObject 全靠这个值 */
+    const rawId = metaPickField(blog, ["blogid", "blog_id", "id", "blogapp"]);
+    const blogId = String(rawId != null ? rawId : (blogApp || ""));
+    /* MetaWeblog 不带头像:顺路问一下开放接口,拿得到就带上(拿不到不影响登录) */
+    let avatar = "";
+    try { avatar = await fetchCnbAvatar(auth.token); } catch (e) { avatar = ""; }
     return {
       user: {
-        userId: String(blog.blogid || blog.blogId || blog.id || auth.username),
-        blogId: String(blog.blogid || blog.blogId || blog.id || ""),
-        displayName: String(blog.blogName || blog.name || auth.username),
+        userId: blogId || auth.username,
+        blogId,
+        displayName: String(metaPickField(blog, ["blogname", "name", "title", "blogapp"]) || auth.username),
         blogApp,
-        avatar: "",
+        avatar,
       },
       via: "metaweblog",
     };
@@ -1149,35 +1411,220 @@
     return null;
   }
 
+  /* —— 分类结构归一 ——
+     MetaWeblog 规范只约定 title/description,WordPress 风格用
+     categoryId/categoryName,博客园实际返回的字段名还可能大小写不一致。
+     这里按「忽略大小写、多个候选字段取第一个非空」的方式挑值;
+     拿不到 id 时用标题当键 —— 发布时本来就是按标题提交分类,
+     所以标题做键同样能正确回填和回显。 */
+  function metaPickField(obj, keys) {
+    if (!obj || typeof obj !== "object") return undefined;
+    const lower = {};
+    Object.keys(obj).forEach((key) => { lower[key.toLowerCase()] = obj[key]; });
+    for (const key of keys) {
+      const v = lower[key];
+      if (v != null && String(v).trim() !== "") return v;
+    }
+    return undefined;
+  }
+
+  /* —— 博客园分类的前缀标记 ——
+     metaWeblog.getCategories 会把「个人随笔分类」和「网站分类(站务区)」混在
+     一个数组里返回,靠标题前缀区分:个人分类是 [随笔分类]xxx / 【随笔分类】xxx,
+     网站分类是 「网站分类」xxx。发布表单里只该出现个人分类,前缀也要剥掉,
+     否则下拉里会混进一堆 .NET新手区 / ASP.NET 这类站点栏目。 */
+  const CNB_CAT_PRIVATE = /^\s*[\[【「《]\s*随笔分类\s*[\]】」》]\s*/;
+  const CNB_CAT_SITE = /^\s*[\[【「《]\s*(?:网站分类|站务分类|博文分类)\s*[\]】」》]\s*/;
+
+  function normalizeMetaCategories(input) {
+    const arr = Array.isArray(input) ? input : (input ? [input] : []);
+    const items = [];
+    arr.forEach((item) => {
+      if (item == null) return;
+      if (typeof item !== "object") {
+        const raw = String(item).trim();
+        if (raw) items.push({ raw, id: undefined });
+        return;
+      }
+      const raw = metaPickField(item, ["title", "categoryname", "name", "categorytitle", "text", "description"]);
+      if (raw == null || String(raw).trim() === "") return;
+      items.push({ raw: String(raw).trim(), id: metaPickField(item, ["categoryid", "category_id", "id", "value"]) });
+    });
+
+    /* 只要有一项带博客园的前缀标记,就说明这份列表是「个人 + 网站」混排的:
+       此时只保留个人分类。没有任何标记(WordPress 风格 / 自建网关)时原样保留。 */
+    const marked = items.some((it) => CNB_CAT_PRIVATE.test(it.raw) || CNB_CAT_SITE.test(it.raw));
+    const out = [];
+    items.forEach((it) => {
+      if (marked && !CNB_CAT_PRIVATE.test(it.raw)) return;
+      const title = marked ? it.raw.replace(CNB_CAT_PRIVATE, "") : it.raw;
+      if (!title) return;
+      out.push({
+        categoryId: String(it.id != null ? it.id : title),
+        title,
+        /* 提交给博客园时用服务端给的原值(带前缀)—— 它对这两种分类是靠前缀
+           区分的,剥掉前缀反而可能被当成新分类建出来 */
+        rawTitle: it.raw,
+      });
+    });
+    return out;
+  }
+
   async function cnbCategories(authInput) {
     const auth = metaAuth(authInput);
-    if (!auth.blogId) return [];
-    const list = await metaRpc(auth, "mt.getCategoryList", [auth.blogId, auth.username, auth.token]);
-    return (Array.isArray(list) ? list : []).map((c) => ({
-      categoryId: c && (c.categoryId != null ? c.categoryId : c.id),
-      title: c && (c.categoryName || c.title || c.name || ""),
-    })).filter((c) => c.categoryId != null && c.title);
+    if (!auth.username || !auth.token) return [];
+    const blogId = auth.blogId || auth.blogApp || "";
+    /* 博客园的 XML-RPC 只实现了 MetaWeblog 那一套:mt.getCategoryList
+       (Movable Type)、wp.getCategories(WordPress)都会被回
+       "Failed to handle XmlRpcService call" 的 fault,不是令牌问题。
+       正确的接口是 metaWeblog.getCategories(blogid, username, token)。 */
+    let list;
+    try {
+      list = await metaRpc(auth, "metaWeblog.getCategories", [blogId, auth.username, auth.token]);
+    } catch (e) {
+      if (e.authFailed) throw e;
+      if (!e.unsupported) throw e;
+      /* 自建 / 第三方 XML-RPC 网关若只认 Movable Type 的方法,降级再试一次 */
+      list = await metaRpc(auth, "mt.getCategoryList", [blogId, auth.username, auth.token]);
+    }
+    return normalizeMetaCategories(list);
   }
 
-  async function cnbTags() {
-    /* MetaWeblog 没有统一的标签查询方法,但发布时仍支持手工输入 / 文档标签。 */
-    return [];
+  /* 最近多少篇博文用来收集标签(MetaWeblog 没有「列出标签」的方法,
+     只能从已发布博文的 mt_keywords 里反推)。30 篇足够覆盖常用标签,
+     再多就要拖几百 KB 正文了 */
+  const CNB_TAG_SCAN_POSTS = 30;
+
+  async function cnbTags(authInput) {
+    const auth = metaAuth(authInput);
+    if (!auth.username || !auth.token) return [];
+    const blogId = auth.blogId || auth.blogApp || "";
+    let posts;
+    try {
+      posts = await metaRpc(auth, "metaWeblog.getRecentPosts",
+        [blogId, auth.username, auth.token, CNB_TAG_SCAN_POSTS]);
+    } catch (e) {
+      if (e.authFailed) throw e;
+      /* 方法不可用 / 参数不被接受时静默降级:标签本来就能手输 */
+      return [];
+    }
+    const set = new Set();
+    (Array.isArray(posts) ? posts : []).forEach((post) => {
+      const kw = metaPickField(post, ["mt_keywords", "mtkeywords", "keywords", "tags"]);
+      if (kw == null) return;
+      String(Array.isArray(kw) ? kw.join(",") : kw).split(/[,，;；]/).forEach((t) => {
+        const v = t.trim();
+        if (v) set.add(v);
+      });
+    });
+    return [...set]
+      .sort((a, b) => a.localeCompare(b, "zh"))
+      .map((name) => ({ id: name, name }));
   }
 
-  async function cnbCollections() {
-    /* 合集是博客园管理 API 的扩展,MetaWeblog 模式下不能安全读取。 */
-    return [];
+  /* 写后台 REST 接口(合集只有这一支能读)。默认走 Node 通道避开 CORS,
+     没有 Node 通道时退回 fetch;请求失败一律交给调用方降级 */
+  const CNB_WRITE_API = "https://write.cnblogs.com/api";
+
+  async function cnbRestJson(path, token) {
+    const url = `${CNB_WRITE_API}${path}`;
+    const headers = { Authorization: `Bearer ${token}`, Accept: "application/json" };
+    let res;
+    try {
+      /* 桌面端优先走 Node 通道:write.cnblogs.com 没给跨域头,浏览器的 fetch
+         会被 CORS 直接拦掉(拿不到状态码,只能当异常处理) */
+      res = await nodeRequest("GET", url, headers, null);
+    } catch (e) {
+      const r = await window.fetch(url, { method: "GET", headers });
+      res = { status: r.status, text: await r.text() };
+    }
+    if (res.status >= 400) throw new Error(`${res.status} ${String(res.text || "").slice(0, 120)}`.trim());
+    try { return JSON.parse(res.text); } catch (e) { return null; }
+  }
+
+  function pickCollectionList(data) {
+    let arr = null;
+    if (Array.isArray(data)) {
+      arr = data;
+    } else if (data && typeof data === "object") {
+      for (const key of ["collections", "items", "list", "data", "result", "rows"]) {
+        if (Array.isArray(data[key])) { arr = data[key]; break; }
+      }
+    }
+    if (!arr) return [];
+    return arr
+      .map((c) => ({
+        id: c && (c.id !== undefined ? c.id : c.collectionId),
+        title: c && (c.title || c.name || c.collectionName || c.titleName || ""),
+      }))
+      .filter((c) => c.id != null && String(c.id) !== "" && c.title);
+  }
+
+  async function cnbCollections(authInput) {
+    const auth = metaAuth(authInput);
+    /* MetaWeblog 没有合集接口,合集只存在于博客园写后台。这里用同一枚访问
+       令牌试一次:令牌若被接受就能在发布时选合集,不被接受就安静返回空,
+       由界面说明「只保留博文已有合集」 */
+    if (!auth.token) return [];
+    let data;
+    try {
+      data = await cnbRestJson("/collections/list", auth.token);
+    } catch (e) {
+      try {
+        data = await cnbRestJson("/collections", auth.token);
+      } catch (e2) {
+        return [];
+      }
+    }
+    return pickCollectionList(data);
+  }
+
+  /* 按标题在最近博文里找同一篇 —— MetaWeblog 没有「按标题查」的接口,只能这样。
+     用在「本地记的 postId 已经失效、但服务端其实有同标题博文」的情况:
+     这时新建会被博客园拦下(相同标题的博文已存在),必须把真正的 id 找回来走更新 */
+  const CNB_TITLE_LOOKUP_POSTS = 100;
+
+  async function cnbFindPostByTitle(authInput, title) {
+    const auth = metaAuth(authInput);
+    const want = String(title || "").trim();
+    if (!want) return null;
+    const blogId = auth.blogId || auth.blogApp || "";
+    let posts;
+    try {
+      posts = await metaRpc(auth, "metaWeblog.getRecentPosts",
+        [blogId, auth.username, auth.token, CNB_TITLE_LOOKUP_POSTS]);
+    } catch (e) {
+      return null;
+    }
+    const hit = (Array.isArray(posts) ? posts : [])
+      .find((p) => String(metaPickField(p, ["title"]) || "").trim() === want);
+    if (!hit) return null;
+    const id = metaPickField(hit, ["postid", "post_id", "id"]);
+    if (id == null || String(id).trim() === "") return null;
+    return { id, post: hit };
+  }
+
+  function dupTitleHint(title) {
+    const t = String(title || "").trim().slice(0, 40);
+    return `服务端已有同名博文「${t}」,但最近 ${CNB_TITLE_LOOKUP_POSTS} 篇里没找到它的 ID:`
+      + "请到博客园后台删掉旧的,或者改个标题再发";
   }
 
   async function cnbSavePost(authInput, post) {
     const auth = metaAuth(authInput);
-    if (!auth.blogId) throw new Error("账号信息缺少博客 ID,请重新登录");
+    const blogId = auth.blogId || auth.blogApp || "";
+    if (!blogId) throw new Error("账号信息缺少博客 ID,请重新登录");
     let categories = [];
     if (Array.isArray(post.categoryIds) && post.categoryIds.length) {
       try {
         const all = await cnbCategories(auth);
-        const selected = new Set(post.categoryIds.map((id) => String(id)));
-        categories = all.filter((c) => selected.has(String(c.categoryId))).map((c) => c.title);
+        const wanted = new Set(post.categoryIds.map((id) => String(id)));
+        /* 选中的可能是 categoryId,也可能是(博客园未返回 id 时)用标题做的键。
+           提交用 rawTitle:博客园靠 [随笔分类] 这类前缀区分分类归属 */
+        categories = all
+          .filter((c) => wanted.has(String(c.categoryId)) || wanted.has(String(c.title)) ||
+            wanted.has(String(c.rawTitle || "")))
+          .map((c) => c.rawTitle || c.title);
       } catch (e) {
         if (e.authFailed) throw e;
       }
@@ -1188,22 +1635,93 @@
       mt_excerpt: String(post.description || ""),
       mt_keywords: Array.isArray(post.tags) ? post.tags.join(",") : "",
       categories,
-      isMarkdown: true,
+      /* 正文已经转成 HTML(见 _publishToCnblogs 里的 mdToHtml),
+         这里要显式给 false:给 true 的话博客园会按 Markdown 解析 HTML 源码 */
+      isMarkdown: post.isMarkdown === true,
     };
     const publish = !post.isDraft;
+    const editAt = (id) => metaRpc(auth, "metaWeblog.editPost", [String(id), auth.username, auth.token, struct, publish]);
+    const createNew = () => metaRpc(auth, "metaWeblog.newPost", [blogId, auth.username, auth.token, struct, publish]);
+    const isMissing = (e) => !e.authFailed &&
+      /不存在|not\s*exist|no\s*such|invalid\s*post|找不到/i.test(errText(e));
+    const isDupTitle = (e) => !e.authFailed &&
+      /相同标题|标题.{0,4}已存在|duplicate|already\s*exist|repeated/i.test(errText(e));
+
+    /* 服务端有同标题博文时,博客园不让新建。这通常说明本地记的 postId 失效了
+       (博文被删后重建、或换了博客),把真正的 id 找回来走更新 */
+    const recoverByTitle = async () => {
+      const found = await cnbFindPostByTitle(auth, struct.title);
+      return found ? found.id : null;
+    };
+
     let result;
+    let recovered = false;
+    /* 走「更新」时记下更新的是哪一篇:editPost 按规范只回 true/false,不回 id */
+    let editedId = null;
+    const doEdit = async (id) => {
+      const r = await editAt(id);
+      editedId = id;
+      return r;
+    };
+
     if (Number(post.id) > 0) {
-      result = await metaRpc(auth, "metaWeblog.editPost", [String(post.id), auth.username, auth.token, struct, publish]);
+      try {
+        result = await doEdit(post.id);
+      } catch (e) {
+        if (!isMissing(e)) throw e;
+        /* 原 id 那篇没了:先按标题找回同名博文(有就更新它),真没有才新建 */
+        const foundId = await recoverByTitle();
+        if (foundId != null) {
+          result = await doEdit(foundId);
+          recovered = true;
+        } else {
+          try {
+            result = await createNew();
+          } catch (e2) {
+            if (!isDupTitle(e2)) throw e2;
+            const again = await recoverByTitle();
+            if (again == null) throw new Error(dupTitleHint(struct.title));
+            result = await doEdit(again);
+            recovered = true;
+          }
+        }
+      }
     } else {
-      result = await metaRpc(auth, "metaWeblog.newPost", [auth.blogId, auth.username, auth.token, struct, publish]);
+      try {
+        result = await createNew();
+      } catch (e) {
+        if (!isDupTitle(e)) throw e;
+        const foundId = await recoverByTitle();
+        if (foundId == null) throw new Error(dupTitleHint(struct.title));
+        result = await doEdit(foundId);
+        recovered = true;
+      }
     }
-    const id = typeof result === "object" && result
-      ? (result.id || result.postid || result.postId) : result;
-    if (id == null || String(id) === "") throw new Error("发布失败:MetaWeblog 没有返回博文 ID");
-    const url = typeof result === "object" && result && result.url
+
+    /* 拿博文 ID:
+       · 更新 —— 用我们更新时传进去的那个 id(editPost 只回布尔成功标记,
+         老代码把 true 当成 id 用,Number(true) === 1,于是本地关联被写成 postId=1,
+         下一次更新就报「您要寻找的随笔不存在」)
+       · 新建 —— newPost 回的就是新博文 id(字符串) */
+    let id = editedId;
+    if (id == null) {
+      id = (typeof result === "object" && result)
+        ? (result.id || result.postid || result.postId)
+        : result;
+    }
+    if (typeof id === "boolean" || id == null || String(id).trim() === "") {
+      /* 服务端只回了成功标记:按标题再找一次,还是找不到就明确报出来,别写脏 mapping */
+      const found = await cnbFindPostByTitle(auth, struct.title);
+      id = found ? found.id : null;
+      if (found) recovered = true;
+    }
+    if (id == null || String(id).trim() === "") {
+      throw new Error("发布请求已成功,但服务端没有返回博文 ID —— 先到博客园确认这篇是否已经发出,再重新登录一次插件试试");
+    }
+    const url = (typeof result === "object" && result && result.url)
       ? result.url
       : (auth.blogApp ? `https://www.cnblogs.com/${auth.blogApp}/p/${id}.html` : "");
-    return { id: Number(id) || id, url };
+    return { id: Number(id) || id, url, recovered };
   }
 
   function bytesToBase64(bytes) {
@@ -1218,12 +1736,27 @@
 
   async function cnbUploadImage(authInput, fileName, mime, bytes) {
     const auth = metaAuth(authInput);
-    if (!auth.blogId) throw new Error("账号信息缺少博客 ID,请重新登录");
-    const result = await metaRpc(auth, "metaWeblog.newMediaObject", [auth.blogId, auth.username, auth.token, {
-      name: fileName,
-      type: mime,
-      bits: bytesToBase64(bytes),
-    }]);
+    const blogId = auth.blogId || auth.blogApp || "";
+    if (!blogId) throw new Error("账号信息缺少博客 ID,请重新登录");
+    if (!bytes || !bytes.byteLength) throw new Error("图片内容为空(源文件读不到)");
+    const b64 = bytesToBase64(bytes);
+    /* bits 按 MetaWeblog 规范用 <base64> 发;个别自建网关只认 <string> 里的
+       base64,所以真失败时再原样(字符串)重试一次 */
+    const call = (bits) => metaRpc(auth, "metaWeblog.newMediaObject",
+      [blogId, auth.username, auth.token, { name: fileName, type: mime, bits }]);
+    let result;
+    try {
+      result = await call(xmlRpcBase64(b64));
+    } catch (e) {
+      if (e.authFailed) throw e;
+      try {
+        result = await call(b64);
+      } catch (e2) {
+        if (e2.authFailed) throw e2;
+        /* 两种报文格式都被拒:把两边的原始说法都带上,方便判断是服务端问题还是格式问题 */
+        throw new Error(`图片上传被拒(base64 / 字符串两种格式都试过):${errText(e2)}`);
+      }
+    }
     const url = typeof result === "object" && result ? result.url : result;
     if (!url) throw new Error("图片上传失败:MetaWeblog 没有返回图片地址");
     return fixUrl(url);
@@ -1459,6 +1992,13 @@
     return `'${String(v == null ? "" : v).replace(/\r?\n/g, " ").trim().replace(/'/g, "''")}'`;
   }
 
+  /* 键名:ASCII 名字各版本 Hexo 都认,原样写(和现有文章的观感一致);
+     中文 / 带空格的键不一定,统一加单引号 —— YAML 允许引号键,
+     解析出来的 key 还是原样那个词 */
+  function yamlKey(k) {
+    return ATTR_KEY_RE.test(k) ? k : yamlQuoted(k);
+  }
+
   function fmtYmdHms(d) {
     const p = (n) => String(n).padStart(2, "0");
     return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ` +
@@ -1466,7 +2006,7 @@
   }
 
   /* 拼 front-matter。字段顺序与现有文章保持一致:
-     title / author / tags / categories / cover / date —— 空值省略该行 */
+     title / author / tags / categories / cover / 自定义属性 / date —— 空值省略该行 */
   function buildHexoFrontMatter(o) {
     const lines = ["---", `title: ${yamlScalar(o.title)}`];
     if (o.author) lines.push(`author: ${yamlScalar(o.author)}`);
@@ -1487,11 +2027,22 @@
     }
 
     if (o.cover) lines.push(`cover: ${yamlQuoted(o.cover)}`);
-    /* 文档里其他的自定义属性原样跟上(abbrlink 之类),位置与现有文章一致:cover 之后、date 之前 */
+    /* 文档里其他的自定义属性原样跟上(abbrlink / top / mathjax …),
+       位置与现有文章一致:cover 之后、date 之前。
+       同名的键只写一次 —— 重复键在 YAML 里是「后者覆盖前者」,
+       Hexo 侧还可能直接报错,宁可在这里挡掉 */
+    const seenKeys = new Set(["title", "author", "tags", "categories", "cover", "date"]);
     (o.extras || []).forEach((ex) => {
-      const key = String((ex && ex.key) || "").trim();
-      if (!/^[A-Za-z_][A-Za-z0-9_-]*$/.test(key)) return; /* 键名不合法就跳过,别把 YAML 写坏 */
-      lines.push(`${key}: ${yamlScalar(ex.value)}`);
+      const key = String((ex && ex.key) || "").trim().replace(/^custom-/, "").trim();
+      if (!key) return;
+      const low = key.toLowerCase();
+      if (seenKeys.has(low)) return;
+      seenKeys.add(low);
+      /* 值自己写了双引号就照着加引号(想要字符串而不是数字时用,比如 swiper_index: "2");
+         YAML 里单双引号等价,统一输出单引号更省事 */
+      const raw = String(ex && ex.value == null ? "" : ex.value).trim();
+      const forced = raw.length > 2 && /^".*"$/.test(raw);
+      lines.push(`${yamlKey(key)}: ${forced ? yamlQuoted(raw.slice(1, -1)) : yamlScalar(raw)}`);
     });
     lines.push(`date: ${o.date}`);
     lines.push("---");
@@ -1807,6 +2358,15 @@
     return { online: false, identified: false };
   }
 
+  /* 分类 / 合集的选择值:数字 id 存数字,标题式 key(博客园未返回 id 时用标题
+     做键)原样保留字符串。之前一律 Number(),标题式 key 会变成 NaN 而丢掉选中态 */
+  function taxonomyKey(value) {
+    const raw = String(value == null ? "" : value).trim();
+    if (!raw) return raw;
+    const num = Number(raw);
+    return Number.isFinite(num) ? num : raw;
+  }
+
   /* 路径体检(设置页那个「检测」按钮):逐项给出结论,让用户一眼看出哪里没填对。
      PicGo 那条要发请求,所以这里是 async */
   async function hexoCheckEnv(data) {
@@ -1883,8 +2443,8 @@
         docAttrs: null, docAttrsId: "",
         /* 两张表的页码(只在内存里,重开插件回到第 1 页) */
         queuePage: 1, mappedPage: 1, pendingPage: 1,
-        cats: [], catsLoading: false,
-        tags: [], tagsLoading: false, /* 已有标签(建议用) */
+        cats: [], catsLoading: false, catsFailed: false,
+        tags: [], tagsLoading: false, tagsFailed: false, /* 已有标签(建议用) */
         colls: [], collsLoading: false, collsFailed: false, /* 合集 */
         titles: {}, /* docId → 文档标题(博文列表里用) */
         lastActiveDocId: "",
@@ -1943,6 +2503,21 @@
       }
       if (typeof this.data.hexoMappings !== "object" || !this.data.hexoMappings) {
         this.data.hexoMappings = {};
+      }
+      /* 设置里「常驻属性」那张表:[{ key, value }],顺序就是用户排的顺序。
+         它不进 HEXO_DEFAULTS(那里只认字符串 / 布尔,数组会被当成类型不对清掉) */
+      if (!Array.isArray(this.data.hexoFixedAttrs)) this.data.hexoFixedAttrs = [];
+      /* 哪些文档「不要」哪几条常驻属性(在发布弹窗里点移除留下的):
+         { docId: ["study", ...] } —— 只影响那一篇,设置里的配置原样保留 */
+      if (!this.data.fixedAttrSkips || typeof this.data.fixedAttrSkips !== "object") {
+        this.data.fixedAttrSkips = {};
+      }
+      /* 思源存不下的属性名(带下划线 / 大写 / 中文)存在这里:
+         { docId: [{ key, value }] } —— 思源 v3.8 起属性名只许小写字母+数字+连字符,
+         像 swiper_index 这种写块属性会被内核直接拒掉,只能由插件替它保管,
+         发布时照样原样写进 front-matter */
+      if (!this.data.docExtras || typeof this.data.docExtras !== "object") {
+        this.data.docExtras = {};
       }
       /* 上次用的发布目标:重开弹窗时直接落回上次那个平台 */
       if (this.data.lastTarget !== "hexo" && this.data.lastTarget !== "cnblogs") {
@@ -2382,24 +2957,22 @@
               </button>
             </div>
             <div class="LightgardenSection__hint">
-              要发布的文档都放这里;「发布到」决定它归哪个平台(点一下就能改),发布过的会留在原地、状态变成「已发布」.
+              把要发的文档收进来,再点「发布到」的芯片把它加进博客园 / Hexo 的发布视图(可以两个都点);真正发布在对应的平台工作台里做。右键一行可以移除。
             </div>
             <div class="LightgardenTableScroll">
-              <table class="LightgardenTable LightgardenDocTable">
+              <table class="LightgardenTable LightgardenDocTable LightgardenDbTable">
                 <colgroup>
                   <col class="LightgardenDocTable__c-name">
                   <col class="LightgardenDocTable__c-target">
                   <col class="LightgardenDocTable__c-time">
                   <col class="LightgardenDocTable__c-state">
-                  <col class="LightgardenDocTable__c-act">
                 </colgroup>
                 <thead>
                   <tr>
-                    <th>文档名称</th>
-                    <th>发布到</th>
-                    <th>加入时间</th>
-                    <th>状态</th>
-                    <th class="LightgardenTable__act">操作</th>
+                    ${this._dbHead("iconFile", "文档名称", "", 3)}
+                    ${this._dbHead("iconCloud", "发布到", "", 2)}
+                    ${this._dbHead("iconInbox", "加入时间", "", 4)}
+                    ${this._dbHead("iconCheck", "状态", "", 1)}
                   </tr>
                 </thead>
                 <tbody data-role="queue-list"></tbody>
@@ -2457,12 +3030,13 @@
               </button>
             </div>
             <div class="LightgardenSection__hint">
-              发布清单里还没发到${name}的文档。${isHexo
+              发布清单里勾了「${name}」、还没发出去的文档。${isHexo
                 ? "点行尾的纸飞机就发到博客仓库,元信息取自文档的「笔记属性」。"
                 : "点行尾的纸飞机填好摘要与分类就能发出去。"}
+              还没勾平台的还留在清单里,等你去分配。
             </div>
             <div class="LightgardenTableScroll">
-              <table class="LightgardenTable LightgardenDocTable">
+              <table class="LightgardenTable LightgardenDocTable LightgardenDbTable">
                 <colgroup>
                   <col class="LightgardenDocTable__c-name">
                   <col class="LightgardenDocTable__c-time">
@@ -2471,10 +3045,10 @@
                 </colgroup>
                 <thead>
                   <tr>
-                    <th>文档名称</th>
-                    <th>加入时间</th>
-                    <th>状态</th>
-                    <th class="LightgardenTable__act">操作</th>
+                    ${this._dbHead("iconFile", "文档名称", "", 3)}
+                    ${this._dbHead("iconInbox", "加入时间", "", 4)}
+                    ${this._dbHead("iconCheck", "状态", "", 1)}
+                    ${this._dbHead("iconMore", "操作", "LightgardenTable__act", 0)}
                   </tr>
                 </thead>
                 <tbody data-role="pending-list"></tbody>
@@ -2489,8 +3063,8 @@
             </div>
             <div class="LightgardenSection__hint">
               ${isHexo
-                ? "发到博客仓库的每一篇;可以重新发布、看它落在哪个文件,或者解除关联。"
-                : "发到博客园的每一篇;可以重新发布、打开博文,或者解除关联。"}
+                ? "发到博客仓库的每一篇。点「发布到」的 Hexo 芯片(或操作里的链接图标)可以看到文件位置,还能重新发布 / 解除关联。"
+                : "发到博客园的每一篇。点「发布到」的博客园芯片(或操作里的链接图标)可以看到博文地址,还能重新发布 / 解除关联。"}
             </div>
             <div class="LightgardenTableScroll" data-role="mapped-list"></div>
             <div data-role="mapped-pager"></div>
@@ -2505,34 +3079,96 @@
       main.querySelector('[data-role="add-docs"]').addEventListener("click", () => this._openAddDocsModal());
       const goSet = main.querySelector('[data-role="goto-settings"]');
       if (goSet) goSet.addEventListener("click", () => this._switchView("settings"));
+      /* 头像:点一下可以填/换图片地址(接口拿不到头像时的兜底) */
+      const avEl = main.querySelector('[data-role="edit-avatar"]');
+      if (avEl) avEl.addEventListener("click", () => this._openAvatarModal());
     }
 
-    /* 博客园的信息卡:账号连没连、博客地址、默认分类合集 */
+    /* 博客园的信息卡(账号资料卡):
+       头像 / 昵称 / 账号 / 博客地址 / 默认分类合集 / 连接状态。
+       MetaWeblog 不返回头像,所以没头像时不用灰方块,改画一个「首字头像」——
+       按昵称算固定色相,同一个账号每次都同一个颜色,看着像是设计好的,而不是裂图 */
     _cnblogsStatusHtml() {
       const user = this.data.user;
       const on = !!(user && user.displayName);
+      const name = on ? String(user.displayName) : "还没连接博客园";
+      const blogApp = on ? String(user.blogApp || "") : "";
       const cats = Array.isArray(this.data.defaultCatIds) ? this.data.defaultCatIds.length : 0;
       const colls = Array.isArray(this.data.defaultCollIds) ? this.data.defaultCollIds.length : 0;
-      const rows = [
-        ["账号", on ? `${user.displayName}${user.blogApp ? `(${user.blogApp})` : ""}` : "还没连接博客园", on],
-        ["博客地址", on && user.blogApp ? `https://www.cnblogs.com/${user.blogApp}/` : "—", on && !!user.blogApp],
-        ["默认分类", (cats || colls) ? `分类 ${cats} 个 · 合集 ${colls} 个` : "没有设默认,发布时逐个选", cats + colls > 0],
-      ];
+
+      const avatar = on && user.avatar
+        ? `<img src="${escHtml(fixUrl(user.avatar))}" alt="">`
+        : `<span class="LightgardenProfile__letter" style="--lg-h:${avatarHue(name)}">${escHtml(avatarInitial(name))}</span>`;
+
+      /* 第二行:博客地址(可点) + 默认分类/合集的小标签 */
+      const bits = [];
+      if (blogApp) {
+        const url = `https://www.cnblogs.com/${blogApp}/`;
+        bits.push(`<a class="LightgardenProfile__link" href="${escHtml(url)}" target="_blank"
+                      title="打开博客首页">${escHtml(`www.cnblogs.com/${blogApp}`)}${lgIcon("iconLink")}</a>`);
+      }
+      if (cats) bits.push(`<span class="LightgardenProfile__chip">默认分类 ${cats}</span>`);
+      if (colls) bits.push(`<span class="LightgardenProfile__chip">默认合集 ${colls}</span>`);
+      if (!cats && !colls) {
+        bits.push(`<span class="LightgardenProfile__hint">没设默认,发布时逐个选</span>`);
+      }
+
       return `
-        <div class="LightgardenInfo">
-          <div class="LightgardenInfo__avatar">${on && user.avatar
-            ? `<img src="${escHtml(fixUrl(user.avatar))}" alt="">`
-            : `<img src="${DEFAULT_AVATAR}" alt="">`}</div>
-          <div class="LightgardenInfo__body">
-            <div class="LightgardenInfo__title">博客园</div>
-            ${rows.map((r) => `
-              <div class="LightgardenInfo__row">
-                <span class="LightgardenInfo__key">${escHtml(r[0])}</span>
-                <span class="LightgardenInfo__val${r[2] ? "" : " LightgardenInfo__val--off"}">${escHtml(r[1])}</span>
-              </div>`).join("")}
+        <div class="LightgardenProfile${on ? "" : " LightgardenProfile--off"}">
+          <div class="LightgardenProfile__avatar${on ? " LightgardenProfile__avatar--pick" : ""}"${on
+            ? ` data-role="edit-avatar" title="点一下设置头像"` : ""}>${avatar}</div>
+          <div class="LightgardenProfile__body">
+            <div class="LightgardenProfile__head">
+              <span class="LightgardenProfile__name">${escHtml(name)}</span>
+              ${blogApp ? `<span class="LightgardenProfile__account">@${escHtml(blogApp)}</span>` : ""}
+              <span class="LightgardenProfile__state${on ? " LightgardenProfile__state--on" : ""}">
+                <i class="LightgardenProfile__dot"></i>${on ? "已连接" : "未连接"}
+              </span>
+            </div>
+            <div class="LightgardenProfile__meta">${bits.join("")}</div>
           </div>
           <button type="button" class="LightgardenBtn LightgardenBtn--small" data-role="goto-settings">${lgIcon("iconSettings")}去设置</button>
         </div>`;
+    }
+
+    /* 头像地址可以手动指定:开放接口那枚令牌不一定被接受(只对 MetaWeblog 有效时
+       就拿不到头像),这里让用户把博客园头像的图片地址贴进来,一劳永逸 */
+    _openAvatarModal() {
+      const cur = (this.data.user && this.data.user.avatar) || "";
+      const body = `
+        <div class="LightgardenField">
+          <input class="LightgardenInput" data-role="avatar-url" spellcheck="false"
+                 value="${escHtml(cur)}" placeholder="https://… 头像图片地址">
+          <div class="LightgardenField__hint">
+            在博客园的头像上右键「复制图片地址」贴到这里;留空就恢复成「昵称首字」自动生成的头像。
+          </div>
+        </div>`;
+      this._openModal({
+        title: "设置头像",
+        bodyHtml: body,
+        footHtml: `<button type="button" class="LightgardenBtn LightgardenBtn--ghost LightgardenBtn--small" data-role="modal-close">取消</button>
+                   <button type="button" class="LightgardenBtn LightgardenBtn--primary LightgardenBtn--small" data-role="modal-ok">保存</button>`,
+        onMount: (mask) => {
+          const input = mask.querySelector('[data-role="avatar-url"]');
+          if (!input) return;
+          setTimeout(() => { try { input.focus(); input.select(); } catch (e) { /* 忽略 */ } }, 30);
+          input.addEventListener("keydown", (e) => {
+            if (e.key !== "Enter") return;
+            e.preventDefault();
+            const ok = mask.querySelector('[data-role="modal-ok"]');
+            if (ok) ok.click();
+          });
+        },
+        onConfirm: (mask) => {
+          const input = mask.querySelector('[data-role="avatar-url"]');
+          const url = String((input && input.value) || "").trim();
+          this.data.user = this.data.user || {};
+          this.data.user.avatar = url;
+          this._flushSave();
+          if (this._ui.view === "cnblogs") this._switchView("cnblogs");
+          showMessage(url ? `${NAME}:头像已更新` : `${NAME}:已恢复首字头像`);
+        },
+      });
     }
 
     /* Hexo 的信息卡:仓库在哪、图往哪传、用什么命令部署 —— 全是只读回显,
@@ -2573,6 +3209,14 @@
          弹窗里也不会再给切换项,免得点错发到另一边去 */
       if (this._ui.view === "cnblogs" || this._ui.view === "hexo") {
         this._ui.target = this._ui.view;
+      } else {
+        /* 清单里可能同时勾了博客园和 Hexo:先落在「还有没发完」的那个平台上,
+           两边的发布表单差得远,一个个来 */
+        const item = this._queue().find((it) => it.id === docId);
+        const targets = this._queueTargets(item);
+        const done = this._recordsOf(docId).map((r) => r.plat);
+        const next = targets.find((t) => !done.includes(t));
+        if (next) this._ui.target = next;
       }
       this._ui.selectedDocId = docId;
       await this._loadDocIntoForm(docId);
@@ -2863,16 +3507,57 @@
       }
     }
 
+    /* —— 「这篇不带」的常驻属性 ——
+       在发布弹窗的笔记属性里点「移除」,意思是**这篇文档不要它**;
+       设置里那条常驻属性照旧保留,别的文章照样带。
+       名单存在 data.fixedAttrSkips = { docId: ["study", ...] },
+       卡片底部会给一条「恢复」,点一下这篇又带上它了。 */
+    _fixedSkips(docId) {
+      if (!this.data.fixedAttrSkips || typeof this.data.fixedAttrSkips !== "object") {
+        this.data.fixedAttrSkips = {};
+      }
+      const id = String(docId || this._ui.selectedDocId || this._ui.docAttrsId || "");
+      if (!id) return [];
+      const map = this.data.fixedAttrSkips;
+      if (!Array.isArray(map[id])) map[id] = [];
+      return map[id];
+    }
+
+    _skipFixedAttr(docId, key, skip) {
+      const list = this._fixedSkips(docId);
+      const low = String(key || "").trim().replace(/^custom-/, "").toLowerCase();
+      if (!low) return;
+      const at = list.indexOf(low);
+      if (skip && at < 0) list.push(low);
+      if (!skip && at >= 0) list.splice(at, 1);
+      this._flushSave();
+    }
+
     /* Hexo front-matter 的最终取值。
        规则:元信息就是文档「笔记属性」那一份 —— date / tags / categories / cover
        以及用户自己加的任何属性(abbrlink…)都只认文档;唯一例外是 author,
-       文档里没写就用设置里的默认作者(每篇都一样,没必要逐篇填一遍)。 */
+       文档里没写就用设置里的默认作者(每篇都一样,没必要逐篇填一遍)。
+       设置里的「常驻属性」是每篇都带的兜底:文档自己也写了同名属性时,以文档为准。 */
     _hexoMeta() {
       const a = this._ui.docAttrs || {};
       const form = this._ui.form || {};
       const pick = (attrVal, fallback, fromLabel) => attrVal
         ? { v: attrVal, from: "文档属性" }
         : (fallback ? { v: fallback, from: fromLabel } : { v: "", from: "" });
+      /* 文档自己加的属性 = 块属性里的 custom-* + 插件侧保管的(思源存不下的名字) */
+      const blockExtras = a.extras || [];
+      const localExtras = a.localExtras || [];
+      const docExtras = blockExtras.concat(localExtras);
+      /* 总开关关掉 = 常驻属性这一整块不参与(front-matter 不写、卡片里也不显示) */
+      const fixedAll = this.data.hexoFixedAttrsOn === false ? [] : fixedAttrRows(this.data);
+      const docKeys = new Set(docExtras.map((x) => String(x.key).toLowerCase()));
+      /* 这篇文档单独「不要」的那几条(在弹窗里点移除留下的) */
+      const skips = (this.data.hexoFixedAttrsOn === false ? [] : this._fixedSkips())
+        .map((k) => String(k).toLowerCase());
+      /* fixed:卡片上要显示的行(值可以是空的,显示成「没有值」)
+         fixedWritten:真正会写进 front-matter 的那些(空值不写) */
+      const fixed = fixedAll.filter((x) => !docKeys.has(x.key.toLowerCase()) && skips.indexOf(x.key.toLowerCase()) < 0);
+      const fixedWritten = fixed.filter((x) => x.value);
       return {
         title: { v: String(form.title || a.title || "").trim(), from: "文档标题" },
         date: pick(a.date, fmtYmdHms(new Date()), "当前时间"),
@@ -2881,7 +3566,13 @@
         tags: pick(a.tags, (form.docTags || []).join(", "), "文档 #标签#"),
         categories: pick(a.categories, "", ""),
         cover: pick(a.cover, "", ""),
-        extras: a.extras || [],
+        /* docExtras:块属性里的;localExtras:插件侧保管的;
+           fixed:设置里的常驻(已被文档同名属性挤掉的不在这里) */
+        docExtras: blockExtras,
+        localExtras: localExtras,
+        fixed: fixed,
+        fixedWritten: fixedWritten,
+        extras: docExtras.concat(fixedWritten),
       };
     }
 
@@ -2890,7 +3581,7 @@
        底部还能「添加属性」,想加 abbrlink 这类字段直接在这儿加。 */
     _metaCardHtml() {
       const meta = this._hexoMeta();
-      /* 行序照思源那块面板来:author → 自己加的属性 → date → tags → categories → cover。
+      /* 行序照思源那块面板来:author → 常驻属性 → 自己加的属性 → date → tags → categories → cover。
          行首图标:自定义属性用三条横线(iconMenu)、标签行用 iconTag ——
          这个图标集里的 iconAttr 是几个菱形,不是面板上那个 */
       const rows = [
@@ -2899,8 +3590,16 @@
         { key: "title", icon: "iconFile", attr: "__title", m: { v: this._ui.form.title || "" } },
         { key: "author", icon: "iconMenu", attr: "custom-author", m: meta.author },
       ]
-        .concat(meta.extras.map((ex) => ({
+        /* 常驻属性(来自 Hexo 设置):值就是设置里那个,改了只对当前文档生效 */
+        .concat(meta.fixed.map((ex) => ({
+          key: ex.key, icon: "iconMenu", attr: `custom-${ex.key}`, fixed: true, m: { v: ex.value },
+        })))
+        .concat(meta.docExtras.map((ex) => ({
           key: ex.key, icon: "iconMenu", attr: `custom-${ex.key}`, m: { v: ex.value },
+        })))
+        /* 思源存不下的名字(swiper_index 这种带下划线的):插件替它保管,标一枚「插件」 */
+        .concat((meta.localExtras || []).map((ex) => ({
+          key: ex.key, icon: "iconMenu", attr: `custom-${ex.key}`, local: true, m: { v: ex.value },
         })))
         .concat([
           { key: "date", icon: "iconMenu", attr: "custom-date", m: meta.date },
@@ -2908,27 +3607,41 @@
           { key: "categories", icon: "iconMenu", attr: "custom-categories", m: meta.categories, suggest: "categories" },
           { key: "cover", icon: "iconMenu", attr: "custom-cover", m: meta.cover },
         ]);
+      /* 这篇文档单独去掉的那几条常驻属性:给一条「恢复」,不然就没地方改回来了 */
+      const skippedRows = this.data.hexoFixedAttrsOn === false
+        ? []
+        : fixedAttrRows(this.data).filter((x) => this._fixedSkips().indexOf(x.key.toLowerCase()) >= 0);
       return `
           <div class="LightgardenField" data-role="meta-card">
             <label class="LightgardenField__label">笔记属性</label>
             <div class="LightgardenMeta">
               ${rows.map((r) => `
-                <div class="LightgardenMeta__row">
+                <div class="LightgardenMeta__row${r.fixed || r.local ? " LightgardenMeta__row--tagged" : ""}">
                   <span class="LightgardenMeta__icon">${lgIcon(r.icon)}</span>
                   <span class="LightgardenMeta__key">${escHtml(r.key)}</span>
                   <input class="LightgardenMeta__input" type="text" spellcheck="false" autocomplete="off"
                          ${r.attr === "__title" ? 'data-meta-title="1"' : `data-meta-attr="${escHtml(r.attr)}"`}
+                         ${r.fixed ? 'data-meta-fixed="1"' : ""}${r.local ? ' data-meta-local="1"' : ""}
                          ${r.suggest ? `data-suggest="${escHtml(r.suggest)}"` : ""}
                          data-orig="${escHtml(r.m.v || "")}"
                          value="${escHtml(r.m.v || "")}" placeholder="${r.attr === "__title" ? "文章标题" : "没有值"}">
                   <button type="button" class="LightgardenMeta__more" data-role="meta-more" title="更多操作">${lgIcon("iconMore")}</button>
+                  ${r.fixed ? `<span class="LightgardenMeta__badge" title="来自「Hexo 博客 → 常驻属性」,每篇都会带上;在这里改只对这篇生效">常驻</span>` : ""}
+                  ${r.local ? `<span class="LightgardenMeta__badge LightgardenMeta__badge--local" title="思源不允许属性名带下划线 / 大写 / 中文,这条由插件保管,思源的属性面板里看不到;发布时会原样写进 front-matter">插件</span>` : ""}
                 </div>`).join("")}
+              ${skippedRows.length ? `
+              <div class="LightgardenMeta__skipped">
+                <span>这篇不带:${skippedRows.map((x) => escHtml(x.key)).join(" / ")}</span>
+                ${skippedRows.map((x) => `<button type="button" class="LightgardenMeta__restore"
+                        data-role="meta-restore" data-key="${escHtml(x.key)}">恢复「${escHtml(x.key)}」</button>`).join("")}
+              </div>` : ""}
               <div class="LightgardenMeta__add" data-role="meta-add">
                 ${lgIcon("iconAdd")}<span>添加属性</span>
               </div>
             </div>
             <div class="LightgardenField__hint">
               值可以直接改,改完写回文档的「笔记属性」,思源那边的属性面板也会同步。
+              ${meta.fixed.length ? "带「常驻」的行来自插件设置,每篇都会带上。" : ""}
             </div>
           </div>`;
     }
@@ -3028,6 +3741,19 @@
       });
       const addBtn = mask.querySelector('[data-role="meta-add"]');
       if (addBtn) addBtn.addEventListener("click", () => this._openMetaAddRow(addBtn));
+      /* 卡片底部「这篇不带 xxx」后面那个「恢复」 */
+      mask.querySelectorAll('[data-role="meta-restore"]').forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const docId = this._ui.selectedDocId;
+          const key = btn.getAttribute("data-key");
+          this._skipFixedAttr(docId, key, false);
+          this._log(`这篇文档又带上了常驻属性:${key}`, "ok");
+          try {
+            await this._ensureDocAttrs(docId, true);
+          } catch (e) { /* 重读失败也照样重画,值还在内存里 */ }
+          this._repaintMetaCard();
+        });
+      });
     }
 
     /* 标签候选:思源里所有的 #标签#,从 blocks.tag 里拆出来 */
@@ -3056,16 +3782,21 @@
       return this._ui.tagPool;
     }
 
-    /* 分类候选:博客园那套分类 + 用户以前填过的(data.catCache)+
-       思源文档里 custom-categories 用过的值(没连博客园时全靠它)。
+    /* 分类候选。两个平台的分类体系完全不相干,不能混:
+       · 发博客园 —— 博客园的个人分类(服务端拉的)+ 以前填过的
+       · 发 Hexo  —— 只用「以前填过的」和文档属性里的值,
+         绝不掺博客园那套(否则 Hexo 的分类候选里会出现一堆博客园分类)
+       后两路(data.catCache 与文档的 custom-categories)是用户自己的数据,两边共用。
        注意博客园返回的字段是 title / categoryName,不是 name ——
        只认 name 会让这一列永远是空的 */
     async _loadCatPool() {
       const set = new Set();
-      (this._ui.cats || []).forEach((c) => {
-        const v = c && (c.title || c.categoryName || c.name);
-        if (v) set.add(String(v));
-      });
+      if (this._ui.target !== "hexo") {
+        (this._ui.cats || []).forEach((c) => {
+          const v = c && (c.title || c.categoryName || c.name);
+          if (v) set.add(String(v));
+        });
+      }
       Object.keys(this.data.catCache || {}).forEach((k) => { if (k) set.add(k); });
       const rows = await sqlQuery("SELECT value FROM attributes WHERE name = 'custom-categories' LIMIT 500").catch(() => []);
       (rows || []).forEach((r) => {
@@ -3274,6 +4005,7 @@
         return;
       }
       const label = key.replace(/^custom-/, "");
+      const isFixed = input.getAttribute("data-meta-fixed") === "1";
       const hasValue = String(input.value || "").trim() !== "";
       let menu;
       try {
@@ -3285,7 +4017,8 @@
         menu.addItem({
           icon: "iconCut",
           label: "剪切",
-          disabled: !hasValue,
+          /* 常驻行的值来自设置,「清空」会被下一次重读补回来,干脆不给剪切 */
+          disabled: !hasValue || isFixed,
           click: () => this._cutMetaAttr(input),
         });
         menu.addItem({
@@ -3302,7 +4035,8 @@
         menu.addSeparator();
         menu.addItem({
           icon: "iconTrashcan",
-          label: `移除「${label}」`,
+          /* 常驻行的「移除」只影响这一篇(设置里那条保留),菜单上标出来 */
+          label: isFixed ? `这篇不带「${label}」` : `移除「${label}」`,
           click: () => this._removeMetaAttr(input),
         });
         /* 菜单锚点用鼠标事件的坐标:右键和点「···」都带着 clientX/clientY,
@@ -3350,7 +4084,7 @@
       if (value) this._copyText(value);
       input.disabled = true;
       try {
-        await saveDocAttr(docId, key, "");
+        await this._saveAttrValue(docId, key, "");
         await this._ensureDocAttrs(docId, true);
         this._log(`已剪切笔记属性 ${key.replace(/^custom-/, "")} 的值`, "warn");
         this._repaintMetaCard();
@@ -3411,22 +4145,71 @@
       input.focus();
     }
 
+    /* 问一句再动手。为什么不用思源内核的 confirm：
+       它是内核自己的浮层,层级比插件弹窗低 —— 在发布弹窗里点「移除」,
+       那个确认框会被出版弹窗整个盖住,用户只看到菜单没了、什么也没发生
+       (只能先把发布弹窗关掉才「看见」它)。
+       这里用自绘弹窗(stack:true),和发布弹窗同一套 DOM,天然压在它上面。 */
+    _askConfirm(title, messageHtml, okText) {
+      return new Promise((resolve) => {
+        let decided = false;
+        const done = (v) => {
+          if (decided) return;
+          decided = true;
+          resolve(v);
+        };
+        this._openModal({
+          title: title,
+          bodyHtml: `
+            <div class="LightgardenVerifyTip">
+              ${lgIcon("iconTriangleAlert")}
+              <span>${messageHtml}</span>
+            </div>`,
+          footHtml: `
+            <button type="button" class="LightgardenBtn LightgardenBtn--ghost LightgardenBtn--small" data-role="modal-close">取消</button>
+            <button type="button" class="LightgardenBtn LightgardenBtn--primary LightgardenBtn--small" data-role="modal-ok">${escHtml(okText || "确定")}</button>`,
+          stack: true,
+          onConfirm: () => done(true),
+          onClose: () => done(false),
+        });
+      });
+    }
+
     /* 移除一条笔记属性(会同步到思源的属性面板)。
-       author 移除后会回落到设置里的作者,date 回落到发布时间 —— 都在预期内 */
-    _removeMetaAttr(input) {
+       author 移除后会回落到设置里的作者,date 回落到发布时间 —— 都在预期内。
+       常驻属性(设置里那几条)的「移除」只对**这一篇**生效:名单记在
+       data.fixedAttrSkips,设置里的配置原样保留,其它文章照旧带;
+       卡片底部会出现一条「恢复」,点一下这篇又带上了 */
+    async _removeMetaAttr(input) {
       const docId = this._ui.selectedDocId;
       const key = input.getAttribute("data-meta-attr");
       if (!docId || !key) return;
       const label = key.replace(/^custom-/, "");
-      confirm(`${NAME} · 移除属性`, `从这篇文档里移除「${label}」这条笔记属性吗?(思源的属性面板会同步变化)`, () => {
-        saveDocAttr(docId, key, "")
-          .then(() => this._ensureDocAttrs(docId, true))
-          .then(() => {
-            this._log(`已移除笔记属性:${label}`, "warn");
-            this._repaintMetaCard();
-          })
-          .catch((e) => showMessage(`${NAME}:移除失败 —— ${errText(e)}`, "error"));
-      });
+      const isFixed = input.getAttribute("data-meta-fixed") === "1";
+      const ok = await this._askConfirm(
+        `${NAME} · 移除属性`,
+        isFixed
+          ? `这篇文档不再带「${escHtml(label)}」这条<b>常驻属性</b>吗?<br>设置里那条会保留,<b>其它文章照旧带</b>;想改回来,卡片底部有「恢复」。`
+          : `从这篇文档里移除「${escHtml(label)}」这条笔记属性吗?(思源的属性面板会同步变化)`,
+        "移除"
+      );
+      if (!ok) return;
+      try {
+        if (isFixed) {
+          this._skipFixedAttr(docId, label, true);
+          /* 文档里如果还留着一条同名属性,顺手清掉 */
+          await saveDocAttr(docId, key, "").catch(() => null);
+          await this._ensureDocAttrs(docId, true);
+          this._log(`这篇文档不再带常驻属性:${label}(设置里的配置保留)`, "warn");
+        } else {
+          await this._saveAttrValue(docId, key, "");
+          await this._ensureDocAttrs(docId, true);
+          this._log(`已移除笔记属性:${label}`, "warn");
+        }
+        this._repaintMetaCard();
+      } catch (e) {
+        showMessage(`${NAME}:移除失败 —— ${errText(e)}`, "error");
+      }
     }
 
     /* 值改完 → 写回文档属性。空值等于把这条属性删掉。
@@ -3439,7 +4222,7 @@
       if (value === String(input.getAttribute("data-orig") || "")) return; /* 没动就不写 */
       input.disabled = true;
       try {
-        await saveDocAttr(docId, key, value);
+        await this._saveAttrValue(docId, key, value);
         await this._ensureDocAttrs(docId, true);
         this._rememberCats(key, value);
         this._log(`笔记属性已更新:${key.replace(/^custom-/, "")} = ${value || "(已清空)"}`, "ok");
@@ -3459,7 +4242,7 @@
       const value = String(input.value || "").trim();
       if (!docId || !key) return;
       try {
-        await saveDocAttr(docId, key, value);
+        await this._saveAttrValue(docId, key, value);
         await this._ensureDocAttrs(docId, true);
         input.setAttribute("data-orig", value);
         this._rememberCats(key, value);
@@ -3482,37 +4265,58 @@
     /* 「添加属性」:在卡片末尾插一行两个输入框(属性名 + 值),回车提交 */
     _openMetaAddRow(btn) {
       const card = btn.closest(".LightgardenMeta");
-      if (!card || card.querySelector('[data-role="meta-new"]')) return;
+      if (!card) return;
+      const old = card.querySelector('[data-role="meta-new"]');
+      if (old) {
+        /* 已经开着一行了:别默默什么都不做 —— 名字填了就跳到值那一格 */
+        const k = old.querySelector('[data-role="meta-new-key"]');
+        const v = old.querySelector('[data-role="meta-new-val"]');
+        if (k && String(k.value || "").trim() && v && !String(v.value || "").trim()) v.focus();
+        else if (k) k.focus();
+        return;
+      }
       btn.insertAdjacentHTML("beforebegin", `
         <div class="LightgardenMeta__row LightgardenMeta__row--new" data-role="meta-new">
           <span class="LightgardenMeta__icon">${lgIcon("iconMenu")}</span>
           <input class="LightgardenMeta__input LightgardenMeta__input--key" type="text"
                  data-role="meta-new-key" placeholder="属性名" spellcheck="false" autocomplete="off">
           <input class="LightgardenMeta__input" type="text"
-                 data-role="meta-new-val" placeholder="值(可留空)" spellcheck="false" autocomplete="off">
+                 data-role="meta-new-val" placeholder="值(回车确认)" spellcheck="false" autocomplete="off">
         </div>`);
       const keyInput = card.querySelector('[data-role="meta-new-key"]');
       const valInput = card.querySelector('[data-role="meta-new-val"]');
       if (keyInput) keyInput.focus();
 
+      let committing = false;
       const commit = async () => {
-        if (!keyInput || !valInput) return;
+        if (!keyInput || !valInput || committing) return;
         /* 名字统一落到 custom- 上:用户自己带前缀也认 */
         const raw = String(keyInput.value || "").trim().replace(/^custom-/, "");
         if (!raw) { keyInput.focus(); return; }
-        if (!/^[A-Za-z_][A-Za-z0-9_-]*$/.test(raw)) {
-          showMessage(`${NAME}:属性名只能用字母、数字、下划线和中划线`, "error");
+        if (!ATTR_KEY_RE.test(raw)) {
+          showMessage(`${NAME}:属性名只能用字母、数字、下划线、中划线或中文,且不能以数字开头`, "error");
           keyInput.focus();
           return;
         }
+        /* 思源只认「小写字母 + 数字 + 连字符」;swiper_index 这种带下划线的名字
+           直接写块属性会被内核拒掉(属性名只能包含小写英文字母、数字和连字符),
+           这类名字改存插件里,发布时照样写进 front-matter */
+        const local = needLocalAttr(raw);
         const docId = this._ui.selectedDocId;
         if (!docId) return;
+        committing = true;
         try {
-          await saveDocAttr(docId, `custom-${raw}`, valInput.value);
+          await this._saveAttrValue(docId, raw, valInput.value);
           await this._ensureDocAttrs(docId, true);
-          this._log(`已给文档添加属性:${raw} = ${String(valInput.value || "").trim() || "(空)"}`, "ok");
+          this._log(
+            local
+              ? `已添加属性:${raw} = ${String(valInput.value || "").trim() || "(空)"}(思源不允许这个名字,由插件保管,发布时照样写进 front-matter)`
+              : `已给文档添加属性:${raw} = ${String(valInput.value || "").trim() || "(空)"}`,
+            "ok"
+          );
           this._repaintMetaCard();
         } catch (e) {
+          committing = false;
           showMessage(`${NAME}:添加属性失败 —— ${errText(e)}`, "error");
         }
       };
@@ -3526,6 +4330,11 @@
       if (keyInput && valInput) {
         keyInput.addEventListener("blur", () => {
           if (keyInput.value.trim() && !valInput.value) valInput.focus();
+        });
+        /* 值那一格失焦就落盘:点「发布」或者点别处都算确认,
+           免得辛苦填的属性只活在输入框里 */
+        valInput.addEventListener("blur", () => {
+          if (String(keyInput.value || "").trim()) commit();
         });
       }
     }
@@ -3547,6 +4356,20 @@
       const scope = this._publishScope();
       if (!scope || this._ui.target !== "hexo") return;
       const pending = [];
+      /* 「添加属性」那一行如果还开着、名字也填了,同样要先落地 ——
+         这一行只有按回车才会提交,而用户常常是填完名字和值就直接点发布:
+         点按钮只让它失焦(值那格还会被自动聚焦),属性只活在 DOM 里,
+         发出去的 front-matter 自然没有它。这就是「新加的属性没写进文章」的根儿 */
+      const newRow = scope.querySelector('[data-role="meta-new"]');
+      if (newRow) {
+        const keyEl = newRow.querySelector('[data-role="meta-new-key"]');
+        const valEl = newRow.querySelector('[data-role="meta-new-val"]');
+        const rawKey = String((keyEl && keyEl.value) || "").trim().replace(/^custom-/, "");
+        if (rawKey) {
+          pending.push({ key: `custom-${rawKey}`, value: String((valEl && valEl.value) || "").trim() });
+          this._log(`「添加属性」那一行还没确认,先按填的内容写进文档属性:${rawKey}`, "warn");
+        }
+      }
       scope.querySelectorAll("[data-meta-attr]").forEach((input) => {
         const key = input.getAttribute("data-meta-attr");
         const value = String(input.value || "").trim();
@@ -3556,7 +4379,7 @@
       });
       for (const item of pending) {
         try {
-          await saveDocAttr(this._ui.selectedDocId, item.key, item.value);
+          await this._saveAttrValue(this._ui.selectedDocId, item.key, item.value);
           this._log(`先把刚改的 ${item.key.replace(/^custom-/, "")} 写进了文档属性`,"ok");
         } catch (e) {
           this._log(`属性 ${item.key.replace(/^custom-/, "")} 没写进去 —— ${errText(e)}`,"warn");
@@ -3864,10 +4687,17 @@
       return this.data.publishQueue;
     }
 
+    /* 清单展示用的顺序:按「加入时间」倒序,新加进来的排最前面。
+       只排序展示用的副本,不动 data.publishQueue 里的存盘顺序 ——
+       补标题、移除、待发布筛选都还按 id 找,顺序不影响它们 */
+    _queueSorted() {
+      return this._queue().slice().sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0));
+    }
+
     /* 清单里缺标题的(旧数据 / 刚加入的)补一次 —— 只补「当前这一页」要显示的条目:
        分页之后看不见的行不必白发一次查询请求,这也算是按需(懒)加载 */
     async _refreshQueueTitles() {
-      const need = this._paginate(this._queue(), this._ui.queuePage).items.filter((it) => !it.title);
+      const need = this._paginate(this._queueSorted(), this._ui.queuePage).items.filter((it) => !it.title);
       if (!need.length) return;
       try {
         const map = await docTitles(need.map((it) => it.id));
@@ -3877,8 +4707,8 @@
       } catch (e) { /* 补标题失败不影响使用 */ }
     }
 
-    /* 加入发布清单。target 可选:指定了就只出现在那个平台视图的「待发布」里;
-       不指定(或传空)则两个平台都列着,由用户在那边决定发不发 */
+    /* 加入发布清单。target 可选:给了就直接归到那个平台的发布视图;
+       不给就只躺在清单里(状态「未添加」),之后在清单里点芯片再分配 */
     _addToQueue(ids, target) {
       const q = this._queue();
       const have = new Set(q.map((it) => it.id));
@@ -3889,8 +4719,8 @@
       ids.forEach((id) => {
         if (!id || have.has(id)) return;
         const item = { id, title: titleOf[id] || "", addedAt: Date.now() };
-        /* 只在真指定了平台时才落这个字段 —— 老数据没有它,等于「未指定」 */
-        if (plat) item.target = plat;
+        /* 只在真指定了平台时才落 targets —— 老数据没有它,等于「未指定」 */
+        if (plat) this._setQueueTargets(item, [plat]);
         q.push(item);
         n++;
       });
@@ -3912,7 +4742,8 @@
       if (this._ui.view === "cnblogs" || this._ui.view === "hexo") this._paintPending(this._ui.view);
     }
 
-    /* 清单表格:文档名称 / 加入时间 / 状态 / 操作(编辑·查看·移出) */
+    /* 清单表格:文档名称 / 发布到(多选芯片) / 加入时间 / 状态。
+       没有「操作」列 —— 移除走右键菜单,发布在平台工作台里做 */
     /* ============================================================
      * 分页:发布清单 / 本地关联 两张表共用
      * 两张表都会随发布量一直变长,全部铺出来页面会被拉成几千像素,每次重绘也要
@@ -3970,25 +4801,39 @@
       const recs = this._recordsOf(it.id);
       const cnb = recs.find((r) => r.plat === "cnblogs");
       const hx = recs.find((r) => r.plat === "hexo");
-      let statusText = "未发布", statusCls = "LightgardenStatusBadge--neutral";
-      /* 平台工作台里的状态只算这个平台 —— 在 Hexo 那一页把"只发过博客园"的文档显示成
-         「已发布」会让人以为已经发好了 */
+      /* 状态列两套口径:
+         · 平台工作台 —— 这一篇在「这个」平台上是什么状态(草稿 / 已发布 / 未发布)
+         · 发布清单 —— 清单只负责把文章分配进发布视图,所以只有「已添加 / 未添加」
+           (勾了平台芯片、或者已经发过,都算已添加) */
       const mine = onlyPlat ? recs.find((r) => r.plat === onlyPlat) : null;
-      if (mine && mine.m.isDraft) {
-        statusText = "草稿";
-        statusCls = "LightgardenStatusBadge--warn";
-      } else if (onlyPlat ? !!mine : recs.length) {
-        statusText = "已发布";
-        statusCls = "LightgardenStatusBadge--ok";
+      const targets = this._queueTargets(it);
+      let statusText, statusCls;
+      if (onlyPlat) {
+        statusText = "未发布";
+        statusCls = "LightgardenStatusBadge--neutral";
+        if (mine && mine.m.isDraft) {
+          statusText = "草稿";
+          statusCls = "LightgardenStatusBadge--warn";
+        } else if (mine) {
+          statusText = "已发布";
+          statusCls = "LightgardenStatusBadge--ok";
+        }
+      } else {
+        const added = targets.length > 0 || recs.length > 0;
+        statusText = added ? "已添加" : "未添加";
+        statusCls = added ? "LightgardenStatusBadge--ok" : "LightgardenStatusBadge--neutral";
       }
-      const subs = [];
+      /* 副信息(博客园 #id / Hexo 路径)不占行高:收进 data-tip,
+         鼠标停在行上时用气泡显示(见 _showMetaTip)。
+         这样一行只有「名称 + 芯片 + 时间 + 状态 + 按钮」,清单短一半 */
+      const tipLines = [];
       if (cnb && onlyPlat !== "hexo") {
-        subs.push(`<div class="LightgardenDocTable__sub">${lgIcon("iconCloud")}<span>博客园 #${escHtml(cnb.m.postId)}</span>${cnb.m.url
-          ? ` · <a class="LightgardenLink" target="_blank" href="${escHtml(fixUrl(cnb.m.url))}">打开</a>` : ""}</div>`);
+        tipLines.push(`<div class="LightgardenMetaTip__line">${lgIcon("iconCloud")}<span>博客园 #${escHtml(cnb.m.postId)}</span></div>`);
       }
       if (hx && onlyPlat !== "cnblogs") {
-        subs.push(`<div class="LightgardenDocTable__sub">${lgIcon("iconFileText")}<span>Hexo ${escHtml(hx.m.file || "")}</span></div>`);
+        tipLines.push(`<div class="LightgardenMetaTip__line">${lgIcon("iconFileText")}<span>Hexo ${escHtml(hx.m.file || "")}</span></div>`);
       }
+      const tipAttr = tipLines.length ? ` data-tip="${escHtml(tipLines.join(""))}"` : "";
       const acts = [
         `<button type="button" class="LightgardenActBtn LightgardenActBtn--primary" data-act="publish" data-id="${escHtml(it.id)}"
                  title="${recs.length ? "编辑并重新发布" : "填写信息并发布"}">${lgIcon(recs.length ? "iconEdit" : "iconSend")}</button>`,
@@ -4008,31 +4853,84 @@
         <tr class="LightgardenDocTable__row${it.id === this._ui.selectedDocId ? " LightgardenDocTable__row--on" : ""}"
             data-id="${escHtml(it.id)}">
           <td>
-            <div class="LightgardenDocTable__name">
+            <div class="LightgardenDocTable__name"${tipAttr}>
               ${lgIcon("iconFile", "LightgardenDocTable__glyph")}
               <span class="LightgardenDocTable__title">${escHtml(it.title || "未命名文档")}</span>
             </div>
-            ${subs.join("")}
           </td>
-          ${onlyPlat ? "" : `<td>${this._targetBadgeHtml(it)}</td>`}
+          ${onlyPlat ? "" : `<td>${this._targetChipsHtml(it)}</td>`}
           <td class="LightgardenDocTable__time">${escHtml(fmtTime(it.addedAt))}</td>
           <td><span class="LightgardenStatusBadge ${statusCls}"><span class="LightgardenStatusBadge__dot"></span>${escHtml(statusText)}</span></td>
-          <td class="LightgardenTable__act"><div class="LightgardenActs">${acts.join("")}</div></td>
+          ${onlyPlat ? `<td class="LightgardenTable__act"><div class="LightgardenActs">${acts.join("")}</div></td>` : ""}
         </tr>`;
     }
 
-    /* 清单里「发布到」那一格:点一下换目标平台(未指定 = 两个平台的待发布都会列出来) */
-    _targetBadgeHtml(it) {
-      const t = it.target === "cnblogs" || it.target === "hexo" ? it.target : "";
-      const label = t === "cnblogs" ? "博客园" : (t === "hexo" ? "Hexo" : "未指定");
-      const cls = t === "cnblogs" ? "LightgardenBadge--cnb" : (t === "hexo" ? "LightgardenBadge--hexo" : "LightgardenBadge--none");
-      return `<button type="button" class="LightgardenBadge ${cls} LightgardenBadge--pick"
-                      data-act="target" data-id="${escHtml(it.id)}" data-target="${t}"
-                      title="点一下改目标平台">${label}</button>`;
+    /* 表头单元格:图标 + 列名。照思源「数据库」的列头观感做(每列一个色),
+       三个表格(清单 / 待发布 / 已发布)共用,列头风格才一致 */
+    _dbHead(icon, text, cls, tone) {
+      return `<th${cls ? ` class="${cls}"` : ""}><span class="LightgardenDbHead${
+        tone ? ` LightgardenDbHead--tone${tone}` : ""}">${lgIcon(icon)}<span>${escHtml(text)}</span></span></th>`;
     }
 
-    /* 表格里那些小按钮与整行的点击:清单表和平台工作台共用一套 */
-    _wireQueueActs(box, repaint) {
+    /* 「发布到」支持多选:一行可以同时勾博客园和 Hexo。
+       数据落在 item.targets(数组),老版本只存单个 item.target,读的时候升成数组,
+       不用写迁移脚本;写的时候顺手同步 target,别处还在读它 */
+    _queueTargets(it) {
+      if (!it) return [];
+      const ok = (t) => t === "cnblogs" || t === "hexo";
+      if (Array.isArray(it.targets)) return it.targets.filter(ok);
+      return ok(it.target) ? [it.target] : [];
+    }
+
+    _setQueueTargets(it, list) {
+      const ok = (t) => t === "cnblogs" || t === "hexo";
+      const clean = [...new Set((list || []).filter(ok))];
+      it.targets = clean;
+      if (clean.length) it.target = clean[0];
+      else delete it.target;
+      return clean;
+    }
+
+    /* 清单里「发布到」那一格:两个平台各一枚芯片,点一下就勾上 ——
+       想两边都发就两枚都点亮(这就是多选)。
+       已经发过的那边芯片是实心的,点它改为打开博文 / 定位文件 */
+    _targetChipsHtml(it) {
+      const recs = this._recordsOf(it.id);
+      const targets = this._queueTargets(it);
+      const chips = [
+        { plat: "cnblogs", label: "博客园", icon: "iconCloud" },
+        { plat: "hexo", label: "Hexo", icon: "iconFileText" },
+      ].map(({ plat, label, icon }) => {
+        const rec = recs.find((r) => r.plat === plat);
+        const on = !!rec || targets.includes(plat);
+        const state = rec ? "done" : (on ? "on" : "off");
+        const cls = `LightgardenPlatChip LightgardenPlatChip--${plat} LightgardenPlatChip--${state}`;
+        if (rec) {
+          const url = plat === "cnblogs" ? fixUrl(rec.m.url || "") : "";
+          const file = plat === "hexo" ? (rec.m.file || "") : "";
+          const can = !!(url || file);
+          return `<button type="button" class="${cls}${can ? "" : " LightgardenPlatChip--static"}"
+                          data-plat-act="${can ? (plat === "hexo" ? "reveal" : "open") : "none"}"
+                          data-id="${escHtml(it.id)}" data-plat="${plat}"
+                          data-url="${escHtml(url)}" data-file="${escHtml(file)}"
+                          title="${plat === "hexo" ? "已发到 Hexo,点一下在文件夹里显示" : "已发到博客园,点一下打开博文"}">
+                    ${lgIcon("iconCheck")}<span>${escHtml(label)}</span>
+                  </button>`;
+        }
+        return `<button type="button" class="${cls}" data-plat-act="toggle"
+                        data-id="${escHtml(it.id)}" data-plat="${plat}"
+                        title="${on ? `取消发到${label}` : `标记为发到${label}`}">
+                  ${lgIcon(icon)}<span>${escHtml(label)}</span>
+                </button>`;
+      }).join("");
+      return `<div class="LightgardenPlatChips">${chips}</div>`;
+    }
+
+    /* 表格里那些小按钮与整行的点击。两个视图共用:
+       mode === "queue" —— 发布清单没有操作列,点一行只是打开文档,移除走右键菜单;
+       其余(平台工作台的待发布) —— 点行直接进发布弹窗 */
+    _wireQueueActs(box, repaint, mode) {
+      const isQueue = mode === "queue";
       box.querySelectorAll(".LightgardenActBtn").forEach((btn) => {
         btn.addEventListener("click", (e) => {
           e.stopPropagation();
@@ -4043,71 +4941,152 @@
           this._openPublishForDoc(btn.dataset.id);
         });
       });
-      /* 「发布到」那个徽章:单独绑,它不在操作列里 */
-      box.querySelectorAll('[data-act="target"]').forEach((btn) => {
+      /* 「发布到」那两枚平台芯片:点在未发布的那边 = 勾上/取消(可多选),
+         点在已发布的那边 = 打开博文 / 定位文件 */
+      box.querySelectorAll("[data-plat-act]").forEach((btn) => {
         btn.addEventListener("click", (e) => {
           e.stopPropagation();
-          this._pickQueueTarget(btn.dataset.id, btn.dataset.target, e, repaint);
+          const act = btn.dataset.platAct;
+          if (act === "open") { if (btn.dataset.url) window.open(btn.dataset.url); return; }
+          if (act === "reveal") { if (btn.dataset.file) this._revealFile(btn.dataset.file); return; }
+          if (act !== "toggle") return;
+          const item = this._queue().find((x) => x.id === btn.dataset.id);
+          if (!item) return;
+          const cur = this._queueTargets(item);
+          const plat = btn.dataset.plat;
+          const next = cur.includes(plat) ? cur.filter((t) => t !== plat) : [...cur, plat];
+          this._setQueueTargets(item, next);
+          this.saveDataSoon();
+          repaint();
+          if (this._ui.view === "cnblogs" || this._ui.view === "hexo") this._paintPending(this._ui.view);
         });
       });
-      /* 点整行也进发布弹窗;行内小按钮的判断必须排在前面,否则会被整行点击接管 */
+      /* 行内副信息(博文 id / 仓库路径)改成悬停气泡:进来停 160ms 才出,
+         扫过一行不会闪;移开立刻收 */
+      box.querySelectorAll(".LightgardenDocTable__row").forEach((tr) => {
+        if (!tr.querySelector("[data-tip]")) return;
+        tr.addEventListener("mouseenter", () => this._showMetaTip(tr));
+        tr.addEventListener("mouseleave", () => this._hideMetaTip());
+      });
+      /* 滚动时气泡的位置就不对了,直接收掉。用 window 的捕获阶段监听:
+         scroll 事件不冒泡,但捕获能收到任意容器(含表格的横向滚动)的滚动 */
+      if (!this._ui.tipScrollBound) {
+        this._ui.tipScrollBound = true;
+        window.addEventListener("scroll", () => this._hideMetaTip(), { capture: true, passive: true });
+      }
+      /* 点整行:清单里是「打开这篇文档」,平台工作台里是「进发布弹窗」。
+         行内小按钮 / 芯片的判断必须排在前面,否则会被整行点击接管 */
       box.querySelectorAll(".LightgardenDocTable__row").forEach((tr) => {
         tr.addEventListener("click", (e) => {
-          if (e.target.closest(".LightgardenActBtn") || e.target.closest('[data-act="target"]')) return;
+          if (e.target.closest(".LightgardenActBtn") || e.target.closest("[data-plat-act]")) return;
+          if (isQueue) { this._hideMetaTip(); openDoc(this.app, tr.dataset.id); return; }
           this._openPublishForDoc(tr.dataset.id);
         });
+        if (isQueue) {
+          tr.addEventListener("contextmenu", (e) => {
+            if (e.target.closest("[data-plat-act]")) return;
+            e.preventDefault();
+            this._openQueueRowMenu(tr.dataset.id, e, repaint);
+          });
+        }
       });
     }
 
-    /* 改这篇文档的目标平台 */
-    _pickQueueTarget(id, cur, event, repaint) {
-      if (typeof Menu !== "function") return;
-      let menu;
-      try {
-        menu = new Menu("qy-queue-target");
-      } catch (e) {
+    /* 发布清单的行右键菜单:清单不设「操作」列,「从清单移除」这类动作挪到这里
+       (和思源自己的列表习惯一致)。已经发过的条目额外给一个打开入口 */
+    _openQueueRowMenu(id, event, repaint) {
+      const item = this._queue().find((it) => it.id === id);
+      if (!item) return;
+      if (typeof Menu !== "function") {
+        showMessage(`${NAME}:当前内核没提供菜单组件,移除不了;先禁用再启用一次插件试试`, "error");
         return;
       }
-      const opts = [
-        { value: "", label: "未指定(两个平台都列出来)", icon: "iconInbox" },
-        { value: "cnblogs", label: "发到博客园", icon: "iconCloud" },
-        { value: "hexo", label: "发到 Hexo", icon: "iconFileText" },
-      ];
+      let menu;
+      try { menu = new Menu("qy-queue-row"); } catch (e) { return; }
+      const recs = this._recordsOf(id);
+      const recOf = (plat) => recs.find((r) => r.plat === plat);
       try {
-        opts.forEach((o) => {
+        menu.addItem({ icon: "iconFile", label: "打开文档", click: () => openDoc(this.app, id) });
+        const cnb = recOf("cnblogs");
+        if (cnb) {
           menu.addItem({
-            icon: o.icon,
-            label: o.label,
-            checked: o.value === (cur || ""),
-            click: () => {
-              const item = this._queue().find((it) => it.id === id);
-              if (!item) return;
-              if (o.value) item.target = o.value;
-              else delete item.target;
-              this._flushSave();
-              if (typeof repaint === "function") repaint();
-              /* 平台工作台的待发布跟着变 */
-              if (this._ui.view === "cnblogs" || this._ui.view === "hexo") this._paintPending(this._ui.view);
-            },
+            icon: "iconCloud",
+            label: "打开博客园博文",
+            disabled: !cnb.m.url,
+            click: () => { if (cnb.m.url) window.open(fixUrl(cnb.m.url)); },
           });
+        }
+        const hx = recOf("hexo");
+        if (hx) {
+          menu.addItem({
+            icon: "iconFolder",
+            label: "在文件夹里显示",
+            disabled: !hx.m.file,
+            click: () => { if (hx.m.file) this._revealFile(hx.m.file); },
+          });
+        }
+        menu.addSeparator();
+        menu.addItem({
+          icon: "iconTrashcan",
+          label: "从清单移除",
+          click: () => this._removeFromQueue(id, repaint),
         });
-        menu.open({ x: (event && event.clientX) || 0, y: (event && event.clientY) || 0 });
+        menu.open({ x: Math.round((event && event.clientX) || 0), y: Math.round((event && event.clientY) || 0) });
         this._raiseMenu(menu);
       } catch (e) {
         showMessage(`${NAME}:菜单打不开 —— ${errText(e)}`, "error");
       }
     }
 
+    /* —— 悬停气泡 ——
+       副信息挂在 body 上而不是行内:表格外层是 overflow 的滚动容器,
+       行内绝对定位的气泡会被裁掉。 */
+    _hideMetaTip() {
+      if (this._ui.metaTipDelay) { clearTimeout(this._ui.metaTipDelay); this._ui.metaTipDelay = null; }
+      if (this._ui.metaTipTimer) { clearTimeout(this._ui.metaTipTimer); this._ui.metaTipTimer = null; }
+      const el = this._ui.metaTip;
+      if (el && el.parentNode) el.parentNode.removeChild(el);
+      this._ui.metaTip = null;
+    }
+
+    _showMetaTip(tr) {
+      const cell = tr && tr.querySelector ? tr.querySelector("[data-tip]") : null;
+      const html = cell && cell.dataset ? cell.dataset.tip : "";
+      if (!html) return;
+      if (this._ui.metaTipDelay) { clearTimeout(this._ui.metaTipDelay); this._ui.metaTipDelay = null; }
+      this._ui.metaTipDelay = setTimeout(() => {
+        this._ui.metaTipDelay = null;
+        this._hideMetaTip();
+        const tip = document.createElement("div");
+        tip.className = "LightgardenMetaTip";
+        tip.innerHTML = html;
+        document.body.appendChild(tip);
+        /* 先插进 DOM 量尺寸,再决定朝下还是朝上、左右怎么收 */
+        const row = tr.getBoundingClientRect();
+        const anchor = cell.getBoundingClientRect();
+        const h = tip.offsetHeight;
+        const w = tip.offsetWidth;
+        const below = row.bottom + 6;
+        const top = below + h > window.innerHeight - 8 ? Math.max(8, row.top - h - 6) : below;
+        const left = Math.min(Math.max(8, anchor.left), Math.max(8, window.innerWidth - w - 8));
+        tip.style.top = `${Math.max(8, top)}px`;
+        tip.style.left = `${left}px`;
+        this._ui.metaTip = tip;
+      }, 160);
+    }
+
     _paintQueue() {
+      this._hideMetaTip();
       const box = this._ui.root && this._ui.root.querySelector('[data-role="queue-list"]');
       const cnt = this._ui.root && this._ui.root.querySelector('[data-role="queue-count"]');
       const pager = this._ui.root && this._ui.root.querySelector('[data-role="queue-pager"]');
-      const list = this._queue();
+      /* 倒序:最近加入的排最前面 */
+      const list = this._queueSorted();
       if (cnt) cnt.textContent = list.length ? `${list.length} 篇` : "";
       if (!box) return;
       if (!list.length) {
         this._ui.queuePage = 1;
-        box.innerHTML = `<tr><td colspan="5">${lgEmpty("iconInbox", "清单还是空的 —— 点右上角「添加文档」把要发布的笔记加进来")}</td></tr>`;
+        box.innerHTML = `<tr><td colspan="4">${lgEmpty("iconInbox", "清单还是空的 —— 点右上角「添加文档」把要发布的笔记加进来")}</td></tr>`;
         if (pager) pager.innerHTML = "";
         return;
       }
@@ -4115,20 +5094,24 @@
       this._ui.queuePage = pg.page;
       box.innerHTML = pg.items.map((it) => this._queueRowHtml(it)).join("");
       this._paintPager(pager, "queue", pg, (p) => { this._ui.queuePage = p; this._paintQueue(); });
-      this._wireQueueActs(box, () => this._paintQueue());
+      /* mode=queue:清单没有操作列,点行走「打开文档 + 右键菜单」那套 */
+      this._wireQueueActs(box, () => this._paintQueue(), "queue");
     }
 
-    /* 某个平台还等着发的文档:发布清单里还没发到该平台的那些。
-       清单里指定了目标平台的,只归到那一边;没指定就两边都列出来 */
+    /* 平台工作台的「待发布」:清单里勾了这个平台、而且还没发过的那些。
+       一个平台都没勾的只留在清单里(状态是「未添加」),不会自己跑到待发布来 ——
+       清单的职责就是「把文档分配到发布视图」,分配靠那两枚芯片 */
     _pendingList(platform) {
       const key = platform === "hexo" ? "hexo" : "cnblogs";
-      return this._queue().filter((it) => {
-        if (it.target && it.target !== key) return false;
+      /* 和清单保持同一套排序:最近加进来的排最前面 */
+      return this._queueSorted().filter((it) => {
+        if (!this._queueTargets(it).includes(key)) return false;
         return !this._recordsOf(it.id).some((r) => r.plat === key);
       });
     }
 
     _paintPending(platform) {
+      this._hideMetaTip();
       const root = this._ui.root;
       if (!root) return;
       const box = root.querySelector('[data-role="pending-list"]');
@@ -4147,16 +5130,17 @@
       this._ui.pendingPage = pg.page;
       box.innerHTML = pg.items.map((it) => this._queueRowHtml(it, platform)).join("");
       this._paintPager(pager, "pending", pg, (p) => { this._ui.pendingPage = p; this._paintPending(platform); });
-      this._wireQueueActs(box, () => this._paintPending(platform));
+      this._wireQueueActs(box, () => this._paintPending(platform), platform);
     }
 
     /* 添加文档:弹窗里搜思源文档,多选后加进清单。
        顺手可以指定「发到哪个平台」—— 不指定的话两个平台视图都会列出来 */
-    _openAddDocsModal() {
+    _openAddDocsModal(preset) {
       this._ui.pickerSel = new Set();
-      this._ui.pickTarget = "";
+      this._ui.pickTarget = preset === "cnblogs" || preset === "hexo" ? preset : "";
       this._ui.docSearch = "";
       this._ui.docResults = [];
+      const targets = [["", "先不指定"], ["cnblogs", "博客园"], ["hexo", "Hexo"]];
       const body = `
         <div class="LightgardenPickModal">
           <div class="LightgardenSearch">
@@ -4166,11 +5150,12 @@
           </div>
           <div class="LightgardenPickList" data-role="pick-list"></div>
           <div class="LightgardenPickTarget">
-            <span class="LightgardenPickTarget__label" title="选「未指定」的话,博客园和 Hexo 两边的待发布里都会列出这篇">发到</span>
+            <span class="LightgardenPickTarget__label" title="选平台的话这篇会直接进那个平台的待发布;选「先不指定」就先放清单里,之后点清单里的芯片再分配">发到</span>
             <div class="LightgardenSeg" data-role="pick-target">
-              <label class="LightgardenSeg__item LightgardenSeg__item--on"><input type="radio" name="qy-pick-target" value="" checked>未指定</label>
-              <label class="LightgardenSeg__item"><input type="radio" name="qy-pick-target" value="cnblogs">博客园</label>
-              <label class="LightgardenSeg__item"><input type="radio" name="qy-pick-target" value="hexo">Hexo</label>
+              ${targets.map(([v, t]) => `
+                <label class="LightgardenSeg__item${this._ui.pickTarget === v ? " LightgardenSeg__item--on" : ""}">
+                  <input type="radio" name="qy-pick-target" value="${escHtml(v)}" ${this._ui.pickTarget === v ? "checked" : ""}>${escHtml(t)}
+                </label>`).join("")}
             </div>
           </div>
         </div>`;
@@ -4266,7 +5251,7 @@
         if (title) form.title = title;
         form.docTags = tags;
         form.docPath = hPath;
-        this._ui.docAttrs = attrs;
+        this._ui.docAttrs = this._withLocalExtras(attrs, docId);
         this._ui.docAttrsId = docId;
         if (this.data.autoTags && !form.tagsDirty && tags.length) {
           form.tags = tags.slice();
@@ -4285,9 +5270,57 @@
       if (!id) return null;
       if (!force && this._ui.docAttrs && this._ui.docAttrsId === id) return this._ui.docAttrs;
       const attrs = await docPublishAttrs(id);
-      this._ui.docAttrs = attrs;
+      this._ui.docAttrs = this._withLocalExtras(attrs, id);
       this._ui.docAttrsId = id;
       return attrs;
+    }
+
+    /* —— 插件侧的自定义属性 ——
+       思源 v3.8 起块属性名只许「小写字母 + 数字 + 连字符」,
+       swiper_index / MyKey / 中文名 这类名字 setBlockAttrs 会被内核拒掉。
+       这类属性就存在插件数据里(data.docExtras[docId] = [{key,value}]):
+       思源的属性面板里看不到,发布时照样原样写进 front-matter。 */
+    _docExtras(docId) {
+      if (!this.data.docExtras || typeof this.data.docExtras !== "object") this.data.docExtras = {};
+      const id = String(docId || this._ui.selectedDocId || this._ui.docAttrsId || "");
+      if (!id) return [];
+      const map = this.data.docExtras;
+      if (!Array.isArray(map[id])) map[id] = [];
+      return map[id];
+    }
+
+    /* 写一条插件侧属性;value 传空 = 删掉这条 */
+    _setDocExtra(docId, key, value) {
+      const id = String(docId || this._ui.selectedDocId || "");
+      if (!id || !key) return "";
+      const name = String(key).trim().replace(/^custom-/, "");
+      const list = this._docExtras(id);
+      const v = String(value == null ? "" : value).trim();
+      const at = list.findIndex((x) => String(x.key).toLowerCase() === name.toLowerCase());
+      if (!v) {
+        if (at >= 0) list.splice(at, 1);
+      } else if (at >= 0) {
+        list[at].value = v;
+      } else {
+        list.push({ key: name, value: v });
+      }
+      this._flushSave();
+      return v;
+    }
+
+    /* 读完块属性后,把「插件侧保管的那些」挂上去 —— 两条加载路径
+       (_loadDocIntoForm / _ensureDocAttrs)都必须过这一道,
+       否则重新打开发布弹窗时 swiper_index 这类属性会「消失」 */
+    _withLocalExtras(attrs, docId) {
+      if (attrs) attrs.localExtras = this._docExtras(docId).slice();
+      return attrs;
+    }
+
+    /* 一条属性该往哪写:思源能存的写块属性,存不了的写插件侧 */
+    _saveAttrValue(docId, key, value) {
+      const name = String(key || "").trim().replace(/^custom-/, "");
+      if (needLocalAttr(name)) return Promise.resolve(this._setDocExtra(docId, name, value));
+      return saveDocAttr(docId, `custom-${name}`, value);
     }
 
     /* Hexo 表单的默认值。
@@ -4378,12 +5411,18 @@
       const auth = this._metaAuth();
       if (!this._hasMetaAuth()) return;
 
-      if (!this._ui.tags.length && !this._ui.tagsLoading) {
+      /* 标签:MetaWeblog 没有「列标签」接口,由最近 50 篇博文的 mt_keywords
+         反推。这次是真的会发请求,所以同样加一次性守卫,免得每次重绘都扫一遍 */
+      if (!this._ui.tags.length && !this._ui.tagsLoading && !this._ui.tagsFailed) {
         this._ui.tagsLoading = true;
         cnbTags(auth)
-          .then((list) => { this._ui.tags = list; })
+          .then((list) => {
+            this._ui.tags = list;
+            if (!list.length) this._ui.tagsFailed = true;
+          })
           .catch((e) => {
-            console.warn(`${NAME}:拉取标签失败`, e);
+            this._ui.tagsFailed = true;
+            console.warn(`${NAME}:拉取标签失败 —— ${errText(e)}`);
             if (e.authFailed) this.data.user = null;
           })
           .finally(() => {
@@ -4392,14 +5431,18 @@
           });
       }
 
-      /* 个人分类(随笔分类):GET /v2/blog-category-types/1/categories。
-         之前漏了这支,导致下拉永远是空的。与 vscode-cnb 的 PostCatService.getAll() 同接口 */
-      if (!this._ui.cats.length && !this._ui.catsLoading) {
+      /* 个人分类(随笔分类):MetaWeblog 的 metaWeblog.getCategories。
+         早先这里调的是 Movable Type 的 mt.getCategoryList,博客园没实现,
+         每次都回 "Failed to handle XmlRpcService call",下拉自然是空的 */
+      if (!this._ui.cats.length && !this._ui.catsLoading && !this._ui.catsFailed) {
         this._ui.catsLoading = true;
         cnbCategories(auth)
           .then((list) => { this._ui.cats = list; })
           .catch((e) => {
-            console.warn(`${NAME}:拉取分类失败`, e);
+            /* 方法不存在 / 令牌失效属于确定性失败,标记后不再每次重绘都重试,
+               免得控制台被同一条报错刷屏 */
+            if (e.unsupported || e.authFailed) this._ui.catsFailed = true;
+            console.warn(`${NAME}:拉取分类失败 —— ${errText(e)}`);
             if (e.authFailed) this.data.user = null;
           })
           .finally(() => {
@@ -4450,6 +5493,8 @@
     _openModal({ title, bodyHtml, dockHtml, footHtml, onMount, onConfirm, onClose, stack, wide, modalClass }) {
       const host = document.body || this._ui.root;
       if (!host) return null;
+      /* 行内悬停气泡是挂在 body 上的,层级比弹窗高:开弹窗前先收掉,别压在弹窗上面 */
+      this._hideMetaTip();
       this._ui.modalStack = this._ui.modalStack || [];
       if (!stack) this._clearModals();
       const mask = document.createElement("div");
@@ -4513,7 +5558,8 @@
 
     _openCatModal() {
       if (!this._hasMetaAuth()) { this._needPat(); return; }
-      const selected = new Set(this._ui.form.catIds || this.data.defaultCatIds || []);
+      /* 统一按字符串比较:分类 id 可能是数字,也可能(博客园没返回 id 时)是标题 */
+      const selected = new Set((this._ui.form.catIds || this.data.defaultCatIds || []).map((v) => String(v)));
       let body;
       if (this._ui.catsLoading) {
         body = `<div class="LightgardenEmpty"><span class="LightgardenSpinner"></span><span>分类加载中…</span></div>`;
@@ -4522,7 +5568,8 @@
       } else {
         body = `<div class="LightgardenModalList">${this._ui.cats.map((c) => `
           <label class="LightgardenModalList__opt">
-            <input type="checkbox" data-cat="${escHtml(c.categoryId)}" ${selected.has(c.categoryId) ? "checked" : ""}>
+            <input type="checkbox" data-cat="${escHtml(c.categoryId)}" ${selected.has(String(c.categoryId)) ||
+              selected.has(String(c.rawTitle || c.title)) ? "checked" : ""}>
             <span class="LightgardenModalList__txt">${escHtml(c.title || c.categoryName || c.categoryId)}</span>
           </label>`).join("")}</div>`;
       }
@@ -4532,7 +5579,7 @@
         footHtml: `<button type="button" class="LightgardenBtn LightgardenBtn--ghost LightgardenBtn--small" data-role="modal-close">取消</button><button type="button" class="LightgardenBtn LightgardenBtn--primary LightgardenBtn--small" data-role="modal-ok">确定</button>`,
         stack: true,
         onConfirm: (mask) => {
-          this._ui.form.catIds = [...mask.querySelectorAll('input[data-cat]:checked')].map((el) => Number(el.dataset.cat));
+          this._ui.form.catIds = [...mask.querySelectorAll('input[data-cat]:checked')].map((el) => taxonomyKey(el.dataset.cat));
           this._paintCats();
         },
       });
@@ -4545,7 +5592,7 @@
       if (this._ui.collsLoading) {
         body = `<div class="LightgardenEmpty"><span class="LightgardenSpinner"></span><span>合集加载中…</span></div>`;
       } else if (!this._ui.colls.length) {
-        body = `<div class="LightgardenEmpty">${this._ui.collsFailed ? "合集读取不到" : "暂无合集"}<br><span class="LightgardenEmpty__hint">更新发布时会保留博文已有的合集</span></div>`;
+        body = `<div class="LightgardenEmpty">${this._ui.collsFailed ? "合集读取不到" : "暂无合集"}<br><span class="LightgardenEmpty__hint">MetaWeblog 不提供合集接口,需要先挂合集的话到博客园后台设置;更新发布时会保留博文已有的合集</span></div>`;
       } else {
         body = `<div class="LightgardenModalList">${this._ui.colls.map((c) => `
           <label class="LightgardenModalList__opt">
@@ -4614,7 +5661,9 @@
       const existing = this._ui.tags || [];
       exist.innerHTML = existing.length
         ? existing.map((t) => `<span class="LightgardenChips__chip${set.has(t.name) ? " LightgardenChips__chip--on" : ""}" data-tag-toggle="${escHtml(t.name)}">${escHtml(t.name)}</span>`).join("")
-        : `<span class="LightgardenEmpty LightgardenEmpty--inline">还没有可用标签</span>`;
+        : `<span class="LightgardenEmpty LightgardenEmpty--inline">${this._ui.tagsLoading
+          ? "标签读取中…"
+          : "已发布博文里还没有标签"}</span>`;
     }
 
     _tagToggle(name) {
@@ -4639,7 +5688,12 @@
         box.innerHTML = `<span class="LightgardenEmpty LightgardenEmpty--inline"><span class="LightgardenSpinner"></span><span>标签加载中</span></span>`;
         return;
       }
-      if (!this._ui.tags.length) return;
+      if (!this._ui.tags.length) {
+        box.innerHTML = this._ui.tagsFailed
+          ? `<span class="LightgardenEmpty LightgardenEmpty--inline">暂无历史标签,可直接输入</span>`
+          : "";
+        return;
+      }
       const current = new Set(this._ui.form.tags || []);
       box.innerHTML = this._ui.tags.slice(0, 24).map((t) =>
         `<span class="LightgardenChips__chip LightgardenChips__chip--mini${current.has(t.name) ? " LightgardenChips__chip--on" : ""}"
@@ -4803,6 +5857,13 @@
           this._log("已按设置跳过图片上传", "warn");
         }
 
+        /* 2.5 Markdown → HTML。博客园的 description 是按 HTML 存的:
+               直接丢 Markdown 原文,换行会被折叠、标题和表格全变成字面量,
+               整篇糊成一大段(之前发出来"很乱"就是这原因) */
+        this._log("正文转成 HTML 后发送(博客园按 HTML 渲染)");
+        const bodyHtml = await mdToHtml(md);
+        this._log(`转换完成:${md.length} 字符 Markdown → ${bodyHtml.length} 字符 HTML`, "ok");
+
         /* 3. 组装博文:先取服务端完整对象(新建走模板 GET /posts/-1,更新走
            GET /posts/{id}),再把表单字段合并上去 —— 与 vscode-cnb 相同。
            这样合集、发布日期、作者等本插件不管理的字段不会被清掉。 */
@@ -4814,23 +5875,34 @@
         const isUpdate = !!(mapping && mapping.postId > 0);
 
         let base = null;
+        /* 本地关联里的 postId 只是记录,服务端那篇可能已经被删了。
+           这种情况下不能硬走 editPost(会报「您要寻找的随笔不存在」),
+           要退回「新建一篇」,发成功后再把关联换成新博文 ID */
+        let postMissing = false;
         try {
           if (isUpdate) {
             this._log(`读取原博文 #${mapping.postId}…`);
               base = await cnbGetPostRaw(this._metaAuth(), mapping.postId);
+            if (base == null) postMissing = true;
           } else {
             this._log("读取博文默认模板…");
             base = await cnbTemplatePost(this._metaAuth());
           }
         } catch (e) {
-          this._log(`读取服务端博文对象失败,改用内置默认值(${errText(e)})`, "warn");
+          if (isUpdate && /不存在|not\s*exist|no\s*such|invalid\s*post|找不到/i.test(errText(e))) {
+            postMissing = true;
+            this._log(`服务端没有博文 #${mapping.postId}(多半被删了),先按标题找回同名博文,实在没有才新建`, "warn");
+          } else {
+            this._log(`读取服务端博文对象失败,改用内置默认值(${errText(e)})`, "warn");
+          }
         }
 
         const post = Object.assign({}, base || {});
-        post.id = isUpdate ? mapping.postId : -1;
+        post.id = (isUpdate && !postMissing) ? mapping.postId : -1;
         post.title = title;
-        post.postBody = md;
-        post.isMarkdown = true;
+        /* 正文是 HTML,别再让博客园按 Markdown 解析 */
+        post.postBody = bodyHtml;
+        post.isMarkdown = false;
         post.postType = POST_TYPE_BLOG;
         /* 高级选项一组 */
         post.isDraft = form.publish === false;
@@ -4845,7 +5917,7 @@
         post.description = String(form.desc || "");
         post.featuredImage = form.featuredImage ? String(form.featuredImage) : null;
         /* 分类 / 合集 / 标签 */
-        post.categoryIds = (form.catIds || []).map(Number);
+        post.categoryIds = (form.catIds || []).map(taxonomyKey);
         post.siteCategoryId = form.siteCatId != null ? Number(form.siteCatId) : null;
         post.collectionIds = (form.collIds || []).map(Number);
         post.tags = tags;
@@ -4853,6 +5925,9 @@
         /* 4. 发布 */
         this._log(post.id > 0 ? `更新博文 #${post.id}…` : "创建新博文…");
         const resp = await cnbSavePost(this._metaAuth(), post);
+        if (resp.recovered) {
+          this._log(`服务端本来就有这篇同名博文,已改为更新 #${resp.id}(本地记的旧 ID 已失效,关联已更正)`, "warn");
+        }
         const url = fixUrl(resp.url);
         this._log(`发布成功:博文 #${resp.id} ${url || ""}`, "ok");
 
@@ -4871,6 +5946,14 @@
            排队写、不等落盘的话,随后那次重载可能读到旧数据 */
         await this._flushSaveAsync();
         this._ui.lastUrl = url;
+
+        /* 这次发出去的标签补进候选项:下次打开标签弹窗不用重新扫一遍博文 */
+        if (Array.isArray(post.tags) && post.tags.length) {
+          const pool = new Map((this._ui.tags || []).map((t) => [t.name, t]));
+          post.tags.forEach((name) => { if (name && !pool.has(name)) pool.set(name, { id: name, name }); });
+          this._ui.tags = [...pool.values()].sort((a, b) => a.name.localeCompare(b.name, "zh"));
+          this._ui.tagsFailed = false;
+        }
 
         if (this.data.openAfterPublish && url) {
           window.open(url);
@@ -5006,8 +6089,18 @@
         if (meta.author.from === "设置默认" && meta.author.v) {
           this._log("文档属性里没写 author,这一项用了插件设置里的作者 —— 想逐篇指定就在「笔记属性」里加一个 author", "warn");
         }
-        if (meta.extras.length) {
-          this._log(`另有 ${meta.extras.length} 个自定义属性会一并写进 front-matter:${meta.extras.map((x) => x.key).join(" / ")}`);
+        if (meta.fixedWritten.length) {
+          this._log(`常驻属性 ${meta.fixedWritten.length} 条会一并写进 front-matter:${meta.fixedWritten.map((x) => `${x.key}: ${x.value}`).join(" / ")}`);
+        }
+        const blankFixed = meta.fixed.length - meta.fixedWritten.length;
+        if (blankFixed > 0) {
+          this._log(`另有 ${blankFixed} 条常驻属性这篇还没填值(${meta.fixed.filter((x) => !x.value).map((x) => x.key).join(" / ")}),这次不写进 front-matter`, "warn");
+        }
+        if (!meta.fixed.length && this.data.hexoFixedAttrsOn === false && fixedAttrRows(this.data).length) {
+          this._log("设置里的「常驻属性」已关闭,这次没有写进 front-matter", "warn");
+        }
+        if (meta.docExtras.length) {
+          this._log(`文档自加的 ${meta.docExtras.length} 个属性会一并写进 front-matter:${meta.docExtras.map((x) => x.key).join(" / ")}`);
         }
         const fm = buildHexoFrontMatter({
           title: meta.title.v || title,
@@ -5145,9 +6238,20 @@
       const missing = ids.filter((id) => this._ui.titles[id] === undefined);
       const paint = () => {
         box.innerHTML = `
-          <table class="LightgardenTable">
+          <table class="LightgardenTable LightgardenDocTable LightgardenDocTable--mapped LightgardenDbTable">
+            <colgroup>
+              <col class="LightgardenDocTable__c-name">
+              <col class="LightgardenDocTable__c-plat">
+              <col class="LightgardenDocTable__c-time">
+              <col class="LightgardenDocTable__c-mact">
+            </colgroup>
             <thead>
-              <tr><th>文档标题</th><th>发布到</th><th>上次发布</th><th class="LightgardenTable__act">操作</th></tr>
+              <tr>
+                ${this._dbHead("iconFile", "文档标题", "", 3)}
+                ${this._dbHead("iconCloud", "发布到", "", 2)}
+                ${this._dbHead("iconInbox", "上次发布", "", 4)}
+                ${this._dbHead("iconMore", "操作", "LightgardenTable__act", 0)}
+              </tr>
             </thead>
             <tbody>
               ${pg.items.map(({ docId, plat, m }) => {
@@ -5164,32 +6268,33 @@
                       </div>
                     </td>
                     <td>
-                      <div class="LightgardenTable__sub">
-                        <span class="LightgardenBadge ${isHexo ? "LightgardenBadge--hexo" : "LightgardenBadge--cnb"}">${isHexo ? "Hexo" : "博客园"}</span>
-                        ${isHexo
-                          ? escHtml(m.file || "")
-                          : `#${escHtml(m.postId)}${m.url ? ` · ${lgLink(m.url, "打开博文")}` : ""}`}
-                      </div>
+                      <button type="button"
+                              class="LightgardenPlatChip LightgardenPlatChip--${isHexo ? "hexo" : "cnblogs"} LightgardenPlatChip--done"
+                              data-info="${escHtml(docId)}" data-plat="${plat}"
+                              title="点一下看${isHexo ? "仓库里的文件路径" : "博文地址"}">
+                        ${lgIcon("iconCheck")}<span>${isHexo ? "Hexo" : "博客园"}</span>
+                      </button>
                     </td>
                     <td class="LightgardenTable__nowrap">${escHtml(fmtTime(m.updatedAt))}</td>
-                    <td class="LightgardenTable__act">
-                      ${gone ? "" : `<button class="LightgardenBtn LightgardenBtn--small LightgardenBtn--ghost" data-repub="${escHtml(docId)}" data-plat="${plat}">${lgIcon("iconRefresh")}重新发布</button>`}
-                      ${gone ? "" : `<button class="LightgardenBtn LightgardenBtn--small LightgardenBtn--ghost" data-locate="${escHtml(docId)}">${lgIcon("iconJumpTo")}定位文档</button>`}
-                      ${isHexo && !gone ? `<button class="LightgardenBtn LightgardenBtn--small LightgardenBtn--ghost" data-reveal="${escHtml(m.file || "")}">${lgIcon("iconFolder")}查看文件</button>` : ""}
-                      <button class="LightgardenBtn LightgardenBtn--small LightgardenBtn--danger" data-unbind="${escHtml(docId)}" data-plat="${plat}">${lgIcon("iconLinkOff")}解除关联</button>
-                    </td>
+                    <td class="LightgardenTable__act"><div class="LightgardenActs LightgardenActs--nowrap">
+                      ${gone ? "" : `<button type="button" class="LightgardenActBtn LightgardenActBtn--text LightgardenActBtn--primary" data-repub="${escHtml(docId)}" data-plat="${plat}" title="重新发布">${lgIcon("iconRefresh")}<span>重新发布</span></button>`}
+                      ${gone ? "" : `<button type="button" class="LightgardenActBtn LightgardenActBtn--text LightgardenActBtn--link" data-locate="${escHtml(docId)}" title="定位文档">${lgIcon("iconJumpTo")}<span>定位文档</span></button>`}
+                      ${gone ? "" : `<button type="button" class="LightgardenActBtn LightgardenActBtn--text LightgardenActBtn--link" data-info="${escHtml(docId)}" data-plat="${plat}" title="${isHexo ? "查看文件位置" : "查看博文地址"}">${lgIcon("iconLink")}<span>查看地址</span></button>`}
+                      <button type="button" class="LightgardenActBtn LightgardenActBtn--text LightgardenActBtn--danger" data-unbind="${escHtml(docId)}" data-plat="${plat}" title="解除关联">${lgIcon("iconLinkOff")}<span>解除关联</span></button>
+                    </div></td>
                   </tr>
                 `;
               }).join("")}
             </tbody>
           </table>
         `;
+        /* 「发布到」芯片:路径 / 地址收进弹窗,表格里只留平台名 */
+        box.querySelectorAll("[data-info]").forEach((el) =>
+          el.addEventListener("click", () => this._openMappedInfoModal(el.dataset.info, el.dataset.plat)));
         box.querySelectorAll("[data-repub]").forEach((el) =>
           el.addEventListener("click", () => this._goPublishDoc(el.dataset.repub, el.dataset.plat)));
         box.querySelectorAll("[data-locate]").forEach((el) =>
           el.addEventListener("click", () => openDoc(this.app, el.dataset.locate)));
-        box.querySelectorAll("[data-reveal]").forEach((el) =>
-          el.addEventListener("click", () => this._revealFile(el.dataset.reveal)));
         box.querySelectorAll("[data-unbind]").forEach((el) =>
           el.addEventListener("click", () => {
             const docId = el.dataset.unbind;
@@ -5216,6 +6321,53 @@
       } else {
         paint();
       }
+    }
+
+    /* 「发布到」那枚芯片点开看详情:这张表一行就是一次发布记录,
+       具体落在哪个文件 / 哪个地址太长,放在表格里会把整行撑乱,收到弹窗里更清爽 */
+    _openMappedInfoModal(docId, plat) {
+      const key = plat === "hexo" ? "hexo" : "cnblogs";
+      const rec = this._recordOf(docId, key);
+      if (!rec) return;
+      const isHexo = key === "hexo";
+      const name = this._ui.titles[docId] || rec.title || "未知文档";
+      /* 注意:_recordOf 返回的就是映射对象本身({ file | url, postId, updatedAt, title }),
+         不再套一层 .m(那是 _recordsOf 的返回形状) */
+      const target = isHexo ? String(rec.file || "") : fixUrl(rec.url || "");
+      const row = (k, v, mono) => `<div class="LightgardenInfoList__row">
+          <span class="LightgardenInfoList__k">${escHtml(k)}</span>
+          <span class="LightgardenInfoList__v${mono ? " LightgardenInfoList__v--mono" : ""}">${v}</span>
+        </div>`;
+      const body = `<div class="LightgardenInfoList">
+        ${row("文档", escHtml(name))}
+        ${row(isHexo ? "仓库文件" : "博文地址", target ? escHtml(target) : "—", true)}
+        ${isHexo ? "" : row("博文编号", `#${escHtml(rec.postId)}`)}
+        ${row("上次发布", escHtml(fmtTime(rec.updatedAt)))}
+      </div>`;
+      this._openModal({
+        title: isHexo ? "Hexo 文件位置" : "博客园博文地址",
+        bodyHtml: body,
+        footHtml: `<button type="button" class="LightgardenBtn LightgardenBtn--ghost LightgardenBtn--small" data-role="modal-close">关闭</button>
+                   <button type="button" class="LightgardenBtn LightgardenBtn--ghost LightgardenBtn--small" data-role="info-copy"${target ? "" : " disabled"}>${lgIcon("iconCopy")}复制</button>
+                   <button type="button" class="LightgardenBtn LightgardenBtn--primary LightgardenBtn--small" data-role="info-open"${target ? "" : " disabled"}>${isHexo ? `${lgIcon("iconFolder")}在文件夹里显示` : `${lgIcon("iconLink")}打开博文`}</button>`,
+        onMount: (mask) => {
+          const copyBtn = mask.querySelector('[data-role="info-copy"]');
+          if (copyBtn) {
+            copyBtn.addEventListener("click", async () => {
+              const ok = await copyText(target);
+              showMessage(ok ? `${NAME}:已复制${isHexo ? "文件路径" : "博文地址"}` : `${NAME}:复制失败`, ok ? "" : "error");
+            });
+          }
+          const openBtn = mask.querySelector('[data-role="info-open"]');
+          if (openBtn) {
+            openBtn.addEventListener("click", () => {
+              if (!target) return;
+              if (isHexo) this._revealFile(target);
+              else window.open(target);
+            });
+          }
+        },
+      });
     }
 
     /* 「重新发布」:直接打开发布弹窗(选中文档 / 预填表单都在 _openPublishForDoc 里)。
@@ -5349,7 +6501,7 @@
         `;
       }
       return `
-        <div class="LightgardenSetItem" data-set-item data-key="${escHtml(it.key)}"
+        <div class="LightgardenSetItem${it.block ? " LightgardenSetItem--block" : ""}" data-set-item data-key="${escHtml(it.key)}"
              data-search="${escHtml(this._itemSearchText(it))}">
           <div class="LightgardenSetItem__text">
             <div class="LightgardenSetItem__title">${escHtml(it.title)}${extra.titleHtml}</div>
@@ -5381,6 +6533,11 @@
       }
       /* 只读状态项(令牌那行)不把值拿出来 —— 那是令牌,任何情况下都不该进 DOM */
       if (it.type === "status") return { value: "", count: 0, suffix: "" };
+      /* 常驻属性列表:标题旁标一下配了几条(值留空的也算,它只是这篇还没填) */
+      if (it.type === "attrs") {
+        const n = fixedAttrRows(this.data).length;
+        return { value: "", count: n, suffix: n ? `(${n} 条)` : "(空)" };
+      }
       return { value: String(this.data[it.key] == null ? "" : this.data[it.key]), count: 0, suffix: "" };
     }
 
@@ -5452,6 +6609,29 @@
       if (it.type === "status") {
         const st = this._statePillHtml();
         return `<div class="LightgardenSetStatusWrap">${st.link}${st.pill}</div>`;
+      }
+      if (it.type === "attrs") {
+        /* 常驻属性列表:一行 = 属性名 + 值,末尾一列删除;下面「添加属性」加一行空行。
+           显示用的是**原始数据**(没填完的行也要看得到),写进文章的是 fixedAttrList 清洗后的那份 */
+        const rows = Array.isArray(this.data.hexoFixedAttrs) ? this.data.hexoFixedAttrs : [];
+        const off = this.data.hexoFixedAttrsOn === false;
+        return `
+          <div class="LightgardenAttrList${off ? " LightgardenAttrList--off" : ""}" data-role="attr-list">
+            ${rows.length ? rows.map((row, i) => `
+              <div class="LightgardenAttrRow" data-attr-row="${i}">
+                <input class="LightgardenAttrRow__key" type="text" data-role="attr-key" data-idx="${i}"
+                       value="${escHtml(String((row && row.key) || ""))}" placeholder="属性名"
+                       spellcheck="false" autocomplete="off">
+                <input class="LightgardenAttrRow__val" type="text" data-role="attr-val" data-idx="${i}"
+                       value="${escHtml(String((row && row.value) || ""))}" placeholder="值(可留空)"
+                       spellcheck="false" autocomplete="off">
+                <button type="button" class="LightgardenAttrRow__del" data-role="attr-del" data-idx="${i}"
+                        title="删除这一条">${lgIcon("iconClose")}</button>
+              </div>`).join("") : `<div class="LightgardenAttrList__empty">还没有常驻属性</div>`}
+            <button type="button" class="LightgardenAttrList__add" data-role="attr-add">
+              ${lgIcon("iconAdd")}<span>添加属性</span>
+            </button>
+          </div>`;
       }
       if (it.type === "text") {
         return `<div class="LightgardenSetText">
@@ -5612,6 +6792,73 @@
 
     /* —— Hexo 分类的接线:文本框 / 开关 / 分段选择 / 路径检测 / 清空记录 ——
        文本框统一走 data-text-key,改完即存(和开关一样,面板上没有保存按钮) */
+    /* 「常驻属性」列表的接线:行内输入边打边存,增删立刻重画 ——
+       标题旁那个「(N 条)」只在失焦时刷,免得打字过程中重画丢焦点 */
+    _wireFixedAttrs(box) {
+      const list = box && box.querySelector('[data-role="attr-list"]');
+      if (!list) return;
+      const rows = () => {
+        if (!Array.isArray(this.data.hexoFixedAttrs)) this.data.hexoFixedAttrs = [];
+        return this.data.hexoFixedAttrs;
+      };
+      const softSave = () => {
+        if (this._textTimer) clearTimeout(this._textTimer);
+        this._textTimer = setTimeout(() => {
+          this._textTimer = null;
+          this._flushSave();
+        }, 300);
+      };
+      const refreshNote = () => {
+        const item = box.querySelector('[data-set-item][data-key="hexoFixedAttrs"]');
+        const note = item && item.querySelector(".LightgardenSetItem__note");
+        if (!note) return;
+        const n = fixedAttrRows(this.data).length;
+        note.textContent = n ? `(${n} 条)` : "(空)";
+      };
+
+      list.querySelectorAll('[data-role="attr-key"], [data-role="attr-val"]').forEach((el) => {
+        const idx = Number(el.getAttribute("data-idx") || 0);
+        const isKey = el.getAttribute("data-role") === "attr-key";
+        const apply = (immediate) => {
+          const arr = rows();
+          if (!arr[idx] || typeof arr[idx] !== "object") arr[idx] = { key: "", value: "" };
+          const value = el.value.trim();
+          const field = isKey ? "key" : "value";
+          if (String(arr[idx][field] || "") === value) return;
+          arr[idx][field] = value;
+          if (immediate) this._flushSave();
+          else softSave();
+        };
+        el.addEventListener("input", () => apply(false));
+        el.addEventListener("blur", () => { apply(true); refreshNote(); });
+        el.addEventListener("keydown", (e) => {
+          if (e.key === "Enter") { e.preventDefault(); el.blur(); }
+        });
+      });
+
+      const add = list.querySelector('[data-role="attr-add"]');
+      if (add) {
+        add.addEventListener("click", () => {
+          rows().push({ key: "", value: "" });
+          this._flushSave();
+          this._paintSetMain();
+          /* 重画后光标落到新加的那一行,直接就能打字 */
+          const inputs = box.querySelectorAll('[data-role="attr-key"]');
+          const last = inputs[inputs.length - 1];
+          if (last) last.focus();
+        });
+      }
+
+      list.querySelectorAll('[data-role="attr-del"]').forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const idx = Number(btn.getAttribute("data-idx") || 0);
+          rows().splice(idx, 1);
+          this._flushSave();
+          this._paintSetMain();
+        });
+      });
+    }
+
     _wirePaneHexo(box) {
       box.querySelectorAll("[data-text-key]").forEach((el) => {
         const key = el.dataset.textKey;
@@ -5640,14 +6887,19 @@
         });
       });
 
-      ["hexoAutoDeploy", "hexoKeepFolder"].forEach((key) => {
+      ["hexoAutoDeploy", "hexoKeepFolder", "hexoFixedAttrsOn"].forEach((key) => {
         const input = box.querySelector(`[data-role="t-${key}"]`);
         if (!input) return;
         input.addEventListener("change", () => {
           this.data[key] = input.checked;
           this._flushSave();
+          /* 常驻属性那一块的显示状态跟着开关走,重画一次让列表变灰 / 恢复 */
+          if (key === "hexoFixedAttrsOn") this._paintSetMain();
         });
       });
+
+      /* 常驻属性的行内编辑(属性名 / 值 / 删除 / 新增) */
+      this._wireFixedAttrs(box);
 
       /* 分段控件:改完即存,重画一次让胶囊高亮跟上 */
       box.querySelectorAll("[data-seg-key]").forEach((input) => {
@@ -5890,7 +7142,10 @@
               this.data.pat = auth.token;
               this._flushSave();
               const { user: me } = await cnbUserInfoSmart(auth);
-              this.data.user = me;
+              this._applyUser(me);
+              /* 账号换了(或多博客切换)分类 / 标签清单要重新拉一次 */
+              this._ui.cats = []; this._ui.catsFailed = false;
+              this._ui.tags = []; this._ui.tagsFailed = false;
               this._flushSave();
               this._paintAccount();
               setTip(`${lgIcon("iconCheck")}<span>连接成功:${escHtml(me.displayName || auth.username)}${me.blogApp ? `(博客地址 ${escHtml(me.blogApp)})` : ""},现在可以发布文档了</span>`, true);
@@ -5935,9 +7190,19 @@
     }
 
     /* 验证 MetaWeblog 令牌(启动时静默补验证也用它) */
+    /* 服务器返回的账号信息覆盖到 data.user。头像要特殊照顾:
+       开放接口不一定给(401 就没了),而它可能是用户手动填过或上次抓到的 ——
+       新结果里没有头像时保留旧的,别把已经显示出来的头像又抹掉 */
+    _applyUser(user) {
+      const prev = this.data.user || {};
+      if (user && !user.avatar && prev.avatar) user.avatar = prev.avatar;
+      this.data.user = user;
+      return user;
+    }
+
     async _verifyPat() {
       const { user } = await cnbUserInfoSmart(this._metaAuth());
-      this.data.user = user;
+      this._applyUser(user);
       this.saveDataSoon();
       if (this._ui.root) {
         this._paintAccount();
