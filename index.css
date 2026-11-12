@@ -2085,11 +2085,47 @@
 
 .LightgardenPickRow--done {
   cursor: default;
+}
+
+/* 整行变淡会把「定位」按钮一起糊掉 —— 只让文字淡下去,按钮保持清晰可点 */
+.LightgardenPickRow--done .LightgardenPickRow__title {
   opacity: 0.55;
+}
+
+.LightgardenPickRow--done .LightgardenPickRow__meta {
+  opacity: 0.45;
 }
 
 .LightgardenPickRow--done:hover {
   background: transparent;
+}
+
+/* 「已在清单」旁边:一键在思源里打开那篇文档 */
+.LightgardenPickRow__locate {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 7px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--b3-theme-primary);
+  font-family: inherit;
+  font-size: calc(var(--b3-font-size) - 2px);
+  line-height: 1.5;
+  cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.LightgardenPickRow__locate .LightgardenIcon {
+  width: 12px;
+  height: 12px;
+}
+
+.LightgardenPickRow__locate:hover {
+  background: color-mix(in srgb, var(--b3-theme-primary) 12%, transparent);
+  border-color: color-mix(in srgb, var(--b3-theme-primary) 28%, transparent);
 }
 
 .LightgardenPickRow__box {
@@ -2471,7 +2507,12 @@
   background: var(--b3-list-hover);
 }
 
-.LightgardenSeg__item--on {
+/* 选中的胶囊被鼠标压上去时不能掉回浅灰底(白字会糊在浅底上看不清)。
+   :hover 是(0,2,0),单类的 --on 只有(0,1,0),光靠「写在后面」压不住 ——
+   和下面 .LightgardenTarget 一样写成双类,并单独钉住 --on:hover,
+   让选中态在悬停前后都是同一个主色实心胶囊。未选中的项仍保留 hover 反馈。 */
+.LightgardenSeg__item.LightgardenSeg__item--on,
+.LightgardenSeg__item.LightgardenSeg__item--on:hover {
   background: var(--b3-theme-primary);
   color: var(--b3-theme-primary-text, #fff);
   font-weight: 500;
@@ -3054,45 +3095,133 @@
               0 1px 4px color-mix(in srgb, #000 8%, transparent);
 }
 
+/* 一行 = 值 + (已选的勾) + 移除按钮。
+   原来是整行一个 <button>,现在要塞第二颗按钮,只能换成 div 自己排版 */
 .LightgardenSuggest__item {
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: 6px;
   box-sizing: border-box;
   width: 100%;
-  padding: 7px 14px;
-  border: none;
-  background: transparent;
+  padding: 6px 10px 6px 14px;
   color: var(--b3-theme-on-background);
   font-family: inherit;
   font-size: 13px;
   line-height: 1.6;
-  text-align: left;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
   cursor: pointer;
   transition: background-color 0.12s ease;
 }
 
-.LightgardenSuggest__item:hover {
-  background: var(--b3-list-hover);
-}
-
 /* 键盘 ↑↓ 挪到哪一项就亮哪一项(和鼠标悬停同一套底色) */
+.LightgardenSuggest__item:hover,
 .LightgardenSuggest__item.is-active {
   background: var(--b3-list-hover);
 }
 
-/* 已经在值里的那一项:改成主色并在右侧打勾,一眼看出还差哪些没选 */
-.LightgardenSuggest__item--on {
+/* 值自己吃掉剩余宽度并截断,别让 × 把长名字挤到下一行 */
+.LightgardenSuggest__label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* 已经在值里的那一项:主色 + 右侧打勾,一眼看出还差哪些没选 */
+.LightgardenSuggest__item--on,
+.LightgardenSuggest__item--on .LightgardenSuggest__label {
   color: var(--b3-theme-primary);
 }
 
-.LightgardenSuggest__item--on::after {
-  content: "✓";
-  float: right;
-  margin-left: 14px;
+.LightgardenSuggest__check {
+  flex: none;
   font-size: 12px;
   opacity: 0.9;
+}
+
+/* 移除按钮:平时淡淡地在那儿,鼠标移到这一行才亮起来 ——
+   一排全实心 × 会让候选看着像「待删除清单」 */
+.LightgardenSuggest__del {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--b3-theme-on-surface);
+  opacity: 0.28;
+  cursor: pointer;
+  transition: opacity 0.12s ease, color 0.12s ease, background-color 0.12s ease;
+}
+
+.LightgardenSuggest__del .LightgardenIcon {
+  width: 11px;
+  height: 11px;
+  vertical-align: 0;
+}
+
+.LightgardenSuggest__item:hover .LightgardenSuggest__del,
+.LightgardenSuggest__item.is-active .LightgardenSuggest__del {
+  opacity: 0.75;
+}
+
+.LightgardenSuggest__del:hover {
+  opacity: 1;
+  color: var(--b3-theme-error);
+  background: color-mix(in srgb, var(--b3-theme-error) 12%, transparent);
+}
+
+/* 底部:隐藏了多少条记忆 + 展开逐项恢复 */
+.LightgardenSuggest__foot {
+  /* 钉在浮层底部:候选一多列表要滚,回收入口不能跟着滚到看不见的地方 */
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 4px;
+  padding: 7px 14px 5px;
+  border-top: 1px solid color-mix(in srgb, var(--b3-border-color) 55%, transparent);
+  background: var(--b3-theme-background);
+  font-size: 12px;
+  color: var(--b3-theme-on-surface);
+}
+
+.LightgardenSuggest__manage,
+.LightgardenSuggest__restore {
+  flex: none;
+  padding: 2px 8px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--b3-theme-primary);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.LightgardenSuggest__manage:hover,
+.LightgardenSuggest__restore:hover {
+  background: color-mix(in srgb, var(--b3-theme-primary) 12%, transparent);
+}
+
+.LightgardenSuggest__hidden {
+  padding: 2px 10px 6px;
+}
+
+.LightgardenSuggest__hiddenRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 4px;
+  font-size: 12.5px;
+  color: var(--b3-theme-on-surface);
 }
 
 .LightgardenSuggest__empty {
@@ -3114,6 +3243,57 @@
   border-radius: 10px;
   background: var(--Lightgarden-inset-bg, color-mix(in srgb, var(--b3-border-color) 10%, var(--b3-theme-background)));
   overflow: hidden;
+}
+
+/* 「这次没读到属性」的提示条:压在卡片最上面,一行字 + 「重读」。
+   它是「别急着信下面这些值」的提醒,不是报错,所以用一条极淡的底,
+   不画整圈边框,免得整张卡看着像坏了 */
+.LightgardenMeta__stale {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 12px;
+  background: color-mix(in srgb, var(--b3-theme-error) 7%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--b3-theme-error) 20%, transparent);
+  color: var(--b3-theme-on-surface);
+  font-size: calc(var(--b3-font-size) - 2px);
+  line-height: 1.6;
+}
+
+.LightgardenMeta__stale .LightgardenIcon {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  color: var(--b3-theme-error);
+}
+
+.LightgardenMeta__stale > span {
+  flex: 1;
+  min-width: 0;
+}
+
+.LightgardenMeta__staleBtn {
+  flex: none;
+  padding: 0 8px;
+  height: 20px;
+  border: none;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--b3-theme-error) 13%, transparent);
+  color: var(--b3-theme-error);
+  font-family: inherit;
+  font-size: calc(var(--b3-font-size) - 2px);
+  line-height: 20px;
+  cursor: pointer;
+  transition: background-color 0.12s ease;
+}
+
+.LightgardenMeta__staleBtn:hover {
+  background: color-mix(in srgb, var(--b3-theme-error) 22%, transparent);
+}
+
+.LightgardenMeta__staleBtn:disabled {
+  opacity: 0.6;
+  cursor: default;
 }
 
 .LightgardenMeta__row {
@@ -3274,6 +3454,100 @@
   background: color-mix(in srgb, var(--b3-theme-on-surface) 13%, transparent);
   color: var(--b3-theme-on-surface);
 }
+
+/* ============================================================
+ * cover 行尾的封面按钮
+ *   还没有封面:22px 的虚线小方块 + 图片图标,和「···」并排;
+ *   已经有封面:虚线收成实线,按钮里直接显示这张缩略图 ——
+ *   传上去的图对不对,一眼就能看见,不用再去看那个长地址。
+ *   点它开系统文件框,选完就上传,地址写回 cover。
+ * ============================================================ */
+
+/* 行尾要放下「封面按钮 + ···」两枚,右边多留一截 */
+.LightgardenMeta__row--cover {
+  padding-right: 60px;
+}
+
+.LightgardenMeta__cover {
+  position: absolute;
+  right: 30px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px dashed color-mix(in srgb, var(--b3-theme-on-surface) 32%, transparent);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--b3-theme-on-surface);
+  cursor: pointer;
+  overflow: hidden;
+  opacity: 0.85;
+  transition: opacity 0.12s ease, border-color 0.12s ease,
+    background-color 0.12s ease, color 0.12s ease;
+}
+
+.LightgardenMeta__row:hover .LightgardenMeta__cover,
+.LightgardenMeta__row:focus-within .LightgardenMeta__cover {
+  opacity: 1;
+}
+
+.LightgardenMeta__cover:hover {
+  border-color: color-mix(in srgb, var(--b3-theme-primary) 55%, transparent);
+  background: color-mix(in srgb, var(--b3-theme-primary) 10%, transparent);
+  color: var(--b3-theme-primary);
+}
+
+/* 已经有封面:实线框 + 满格缩略图,图标退到图后面当兜底 */
+.LightgardenMeta__cover--set {
+  border-style: solid;
+  border-color: color-mix(in srgb, var(--b3-border-color) 90%, transparent);
+  opacity: 1;
+}
+
+.LightgardenMeta__coverIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.LightgardenMeta__cover .LightgardenIcon {
+  width: 14px;
+  height: 14px;
+}
+
+.LightgardenMeta__coverImg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* 上传中:转圈替掉内容,指针也停掉,免得连点两次传两张 */
+.LightgardenMeta__cover--busy {
+  border-color: transparent;
+  background: transparent;
+  opacity: 1;
+  cursor: default;
+  color: var(--b3-theme-primary);
+}
+
+/* 有图被拖到这一行上:整行淡染一层 + 按钮亮起来,给个「放这儿」的回应 */
+.LightgardenMeta__row--drop {
+  background: color-mix(in srgb, var(--b3-theme-primary) 10%, transparent);
+}
+
+.LightgardenMeta__row--drop .LightgardenMeta__cover {
+  border-color: var(--b3-theme-primary);
+  background: color-mix(in srgb, var(--b3-theme-primary) 14%, transparent);
+  color: var(--b3-theme-primary);
+  opacity: 1;
+}
+
 /* 底部「添加属性」 */
 .LightgardenMeta__add {
   display: flex;

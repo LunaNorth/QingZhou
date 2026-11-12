@@ -127,7 +127,9 @@
    *   hexoAutoDeploy  写完文章是否立刻执行部署
    *   hexoKeepFolder  是否按文档所在文件夹在文章目录下再建子目录
    *   hexoImageMode   本地图片怎么处理:repo / cnblogs / keep
-   *   hexoMappings    docId → { file, title, cats, tags, updatedAt }
+   *   hexoMappings    docId → { file, dir, fileName, title, cats, tags, date, updatedAt }
+   *                  dir / fileName 是发布时用户确认的「保存位置 / 文件名」,
+   *                  重新发布时照它回填,不再跟着文档树重新推一遍
    * ============================================================ */
 
   const HEXO_DEFAULTS = {
@@ -142,6 +144,10 @@
     /* 图片默认走 PicGo 上传到图床(和 Typora 那套一样):
        本地 assets 图 → 图床 URL,文档里的链接不动,只改发布出去的那份 */
     hexoImageMode: "picgo",
+    /* 思源里的字体颜色 / 背景色导出成 var(--b3-font-colorN) 这种主题变量,
+       博客没有那套变量就会把它们当废值丢掉。默认换成类名,颜色交给博客 CSS
+       (亮 / 深两套、半截高亮都只有走 CSS 才能做);想免适配就切「烘焙成颜色」 */
+    hexoStyleMode: "class",
     hexoPicgoServer: "http://127.0.0.1:36677",
     hexoPicgoPath: "",
     /* 设置里的「常驻属性」总开关:关掉后既写不进 front-matter,
@@ -154,6 +160,13 @@
     { value: "picgo", label: "上传到图床(PicGo)" },
     { value: "repo", label: "复制到博客仓库" },
     { value: "cnblogs", label: "上传到博客园图床" },
+    { value: "keep", label: "保持原样" },
+  ];
+
+  /* 思源行内文字颜色 / 背景色在博客里的落法 */
+  const HEXO_STYLE_MODES = [
+    { value: "hex", label: "烘焙成颜色" },
+    { value: "class", label: "换成类名" },
     { value: "keep", label: "保持原样" },
   ];
 
@@ -179,6 +192,7 @@
   /* 设置页里「清空」类设置项的按钮 role(写死映射,免得键名带驼峰进 data-role) */
   const CLEAR_ROLE = {
     assetCache: "s-clear-cache",
+    picgoCache: "s-clear-picgo",
     mappings: "s-clear-map",
     hexoMappings: "s-clear-hexo-map",
   };
@@ -249,7 +263,10 @@
         { title: "发布行为", items: [
           { key: "hexoImageMode", type: "select", options: HEXO_IMG_MODES,
             title: "本地图片处理",
-            desc: "默认「上传到图床(PicGo)」:发布时把文档里的本地图交给 PicGo,换回图床地址写进博客(和你 Typora 里那套一样),思源文档里的图片链接不动。" },
+            desc: "默认「上传到图床(PicGo)」:发布时把文档里的本地图交给 PicGo,换回图床地址写进博客(和你 Typora 里那套一样),思源文档里的图片链接不动。发布弹窗里上传封面图、以及它最终写进 cover 的地址,也按这条设置走。" },
+          { key: "hexoStyleMode", type: "select", options: HEXO_STYLE_MODES,
+            title: "文字颜色与底色",
+            desc: "文档里的字体颜色、背景色导出成 Markdown 时是 var(--b3-font-colorN) 这种思源主题变量,博客上没有那套变量,浏览器会直接把颜色声明丢掉 —— 这就是「发了之后样式没了」的原因。「烘焙成颜色」把它们按思源当前主题算成具体色值写进文章,博客不用改就能看到(想让它稳,建议在平常写作用的那套主题下发);「换成类名」写成 class=\"sy-c-3 / sy-bg-4\",颜色交给你博客的 CSS 控制,适合自己做了样式适配的情况。" },
           { key: "hexoPicgoServer", type: "text", placeholder: PICGO_SERVER_DEFAULT,
             title: "PicGo 服务地址",
             desc: "PicGo 内建的 HTTP 服务,默认 http://127.0.0.1:36677;在 PicGo 的「PicGo设置 → 设置 Server」里确认它是开着的。点上面「博客根目录」那行的「检测」也会一并验它。" },
@@ -290,9 +307,12 @@
       key: "data", icon: "iconDatabase", label: "数据管理",
       groups: [
         { title: "数据管理", items: [
-          { key: "assetCache", type: "clear", unit: "张", title: "图片上传缓存",
+          { key: "assetCache", type: "clear", unit: "张", size: true, title: "博客园图床缓存",
             desc: "记着「本地图片 → 博客园图床地址」的对应,靠它避免同一张图重复上传。只有缓存里的图片已在博客园被删、发布一直报错时才需要清。",
             warn: " 清空后:下次发布会把文档里的本地图片全部重传一遍,图床里因此多出重复图片。" },
+          { key: "picgoCache", type: "clear", unit: "张", size: true, title: "PicGo 图床缓存",
+            desc: "记着「本地图片 → PicGo 图床地址」的对应,发布到 Hexo 时同一张图不会重复上传。换了图床(比如从 SM.MS 换成阿里云 / GitHub)之后要清一次,不然新文章里贴的还是旧图床的地址。",
+            warn: " 清空后:下次发布会把文档里的本地图片全部重传一遍,新图床里因此多出重复图片。" },
           { key: "mappings", type: "clear", unit: "条", title: "文档 ↔ 博文关联记录",
             desc: "记着「思源文档 → 博客园博文」的对应,靠它判断再发布是更新还是新建。只有想把同一篇文档再发成一篇独立博文时才需要清。",
             warn: " 清空后:插件会忘记对应关系,再发布会新建一篇,博客园里出现重复博文(原博文不会删)。" },
@@ -388,6 +408,28 @@
   function fixUrl(url) {
     if (!url) return "";
     return url.startsWith("//") ? `https:${url}` : url;
+  }
+
+  /* 字符串的 UTF-8 字节数。不用 Buffer / Blob —— 浏览器访问内核时也能跑,
+     手动数一遍最稳(代理对算 4 字节,与 UTF-8 一致) */
+  function utf8Bytes(s) {
+    const str = String(s == null ? "" : s);
+    let n = 0;
+    for (let i = 0; i < str.length; i++) {
+      const c = str.charCodeAt(i);
+      if (c < 0x80) n += 1;
+      else if (c < 0x800) n += 2;
+      else if (c >= 0xd800 && c <= 0xdbff) { n += 4; i++; }
+      else n += 3;
+    }
+    return n;
+  }
+
+  /* 字节数 → 人看的单位:512 B / 21.4 KB / 1.2 MB */
+  function fmtBytes(n) {
+    if (n < 1024) return `${n} B`;
+    if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+    return `${(n / 1024 / 1024).toFixed(1)} MB`;
   }
 
   function errText(e) {
@@ -749,14 +791,21 @@
     return "";
   }
 
-  /* 读一篇文档的笔记属性:只读接口,读不到就返回空值,不抛错打断发布 */
+  /* 读一篇文档的笔记属性:只读接口,不抛错打断发布。
+     注意 ok 这个标记 —— 「这篇文档没写属性」和「这次没读到」在接口层长得一模一样
+     (都是空对象),但处理方式完全相反:前者照实显示空,后者必须留着上一次读到的值。
+     以前没有这个区分,一次读失败就会把整张「笔记属性」卡刷成只剩常驻属性,
+     看着就像「发布时加的属性全没了」。 */
   async function docPublishAttrs(docId) {
     let attrs = {};
+    let ok = false;
     try {
       const res = await fetchSyncPost("/api/attr/getBlockAttrs", { id: docId });
-      if (res && res.code === 0 && res.data) attrs = res.data;
-    } catch (e) { /* 文档没写属性 / 内核不给,都当「没写」 */ }
-    const out = { raw: attrs, from: {} };
+      /* code 0 就算读到了 —— 文档一条属性都没写时 data 可能就是个空对象,
+         那是「真的没有」,不是「没读到」 */
+      if (res && res.code === 0) { attrs = res.data || {}; ok = true; }
+    } catch (e) { /* 读不到就是读不到,下面用 ok 标出来 */ }
+    const out = { raw: attrs, ok: ok, from: {} };
     Object.keys(ATTR_KEYS).forEach((name) => {
       out[name] = attrPick(attrs, ATTR_KEYS[name]);
       out.from[name] = out[name] ? "attr" : "";
@@ -764,6 +813,18 @@
     /* 其余自定义属性原样带上(abbrlink 之类),发布时跟在 cover 后面写进 front-matter */
     out.extras = extraDocAttrs(attrs);
     return out;
+  }
+
+  /* 读笔记属性 + 一次重试。内核偶尔会因为正忙(SQL 锁 / 索引重建)回不来,
+     隔 120ms 再问一次基本都能成;两次都不行的才认为「这次读不到」 */
+  async function loadDocAttrsSafe(docId) {
+    let last = null;
+    for (let i = 0; i < 2; i++) {
+      last = await docPublishAttrs(docId);
+      if (last && last.ok) return last;
+      if (i === 0) await new Promise((r) => setTimeout(r, 120));
+    }
+    return last;
   }
 
   /* 把一条属性写回文档(值清空 = 让思源删掉这条属性)。
@@ -785,6 +846,11 @@
   async function saveDocAttrNow(docId, key, value) {
     if (!docId || !key) throw new Error("缺少文档 id 或属性名");
     const cur = await fetchSyncPost("/api/attr/getBlockAttrs", { id: docId });
+    /* 读不到就别写:这一步是「读出全量 custom-* 再整体写回」,
+       拿不到原有的那批却照写,等于拿一份残缺的名单去覆盖 —— 宁可报错让用户重试 */
+    if (!cur || cur.code !== 0) {
+      throw new Error((cur && cur.msg) || "读取文档属性失败,这次没有写入");
+    }
     const raw = (cur && cur.data) || {};
     const attrs = {};
     Object.keys(raw).forEach((k) => {
@@ -1878,6 +1944,227 @@
     return out;
   }
 
+  /* ============================================================
+   * 思源行内样式 → 博客认得的写法
+   *
+   * 导出 Markdown 时,行内的字体颜色 / 背景色是这样出来的:
+   *   <span data-type="text" style="color: var(--b3-font-color3);">文字</span>
+   * 标签确实带过去了,可 var(--b3-font-color3) 是思源主题里的变量,
+   * 博客那边压根没定义 → 浏览器判定这条声明无效并丢弃,
+   * 看起来就跟「样式没带过去」一模一样。
+   *
+   * 所以发布前把 --b3-font-colorN / --b3-font-backgroundN 这一族换掉:
+   *   hex   → 按思源当前主题算出具体颜色,内联进 style
+   *   class → 换成 class="sy-c-3 / sy-bg-4",颜色由博客 CSS 自己接管
+   * 只动 color 与 background-color 两条声明,其余样式(对齐之类)原样保留。
+   * ============================================================ */
+
+  /* 只认这两个族:思源里还可能有用到 --b3-border-color 之类的地方,不碰 */
+  const SIYUAN_STYLE_VAR = /var\(\s*--b3-font-(color|background)(\d+)\s*\)/g;
+
+  /* 浏览器算出来的颜色一律是 rgb() / rgba(),写进 Markdown 用 hex 更好读 */
+  function rgbToHex(v) {
+    const s = String(v || "").trim();
+    if (/^#[0-9a-f]{3,8}$/i.test(s)) return s;
+    const m = s.match(/^rgba?\(\s*([\d.]+)\s*[,\s]\s*([\d.]+)\s*[,\s]\s*([\d.]+)\s*(?:[,/]\s*([\d.]+%?))?\s*\)$/i);
+    if (!m) return "";
+    const hex2 = (n) => Math.max(0, Math.min(255, Math.round(Number(n)))).toString(16).padStart(2, "0");
+    let alpha = "";
+    if (m[4] != null) {
+      const a = String(m[4]).endsWith("%") ? parseFloat(m[4]) / 100 : parseFloat(m[4]);
+      if (!isNaN(a) && a < 1) alpha = hex2(a * 255);
+    }
+    return `#${hex2(m[1])}${hex2(m[2])}${hex2(m[3])}${alpha}`;
+  }
+
+  /* 主题变量 → 具体颜色。
+     不能直接读 documentElement 的 computed style:主题里写的是
+     --b3-font-color3: var(--b3-theme-on-background),取回来还是一串 var()。
+     挂一个探针元素让它自己算,再读算完的 color。
+     变量没定义时浏览器会退回继承值(黑),所以带一个哨兵色做 fallback:
+     算出来等于哨兵,就说明这个变量在当前主题里根本不存在。
+     缓存只在一次发布内有效 —— 用户中途换过主题就该重算。 */
+  const _themeColorCache = {};
+  const THEME_COLOR_SENTINEL = "#010203";
+
+  function siyuanThemeColor(name) {
+    if (Object.prototype.hasOwnProperty.call(_themeColorCache, name)) return _themeColorCache[name];
+    let out = "";
+    try {
+      if (typeof document === "undefined" || !document.body) return "";
+      const isBg = /background/i.test(name);
+      const probe = document.createElement("span");
+      probe.style.position = "absolute";
+      probe.style.left = "-9999px";
+      probe.style.top = "0";
+      probe.style.pointerEvents = "none";
+      if (isBg) probe.style.backgroundColor = `var(${name}, ${THEME_COLOR_SENTINEL})`;
+      else probe.style.color = `var(${name}, ${THEME_COLOR_SENTINEL})`;
+      document.body.appendChild(probe);
+      const cs = window.getComputedStyle(probe);
+      const got = isBg ? cs.backgroundColor : cs.color;
+      probe.remove();
+      const hex = rgbToHex(got);
+      if (hex && hex.toLowerCase() !== THEME_COLOR_SENTINEL) out = hex;
+    } catch (e) {
+      out = "";
+    }
+    _themeColorCache[name] = out;
+    return out;
+  }
+
+  function clearThemeColorCache() {
+    Object.keys(_themeColorCache).forEach((k) => { delete _themeColorCache[k]; });
+  }
+
+  /* 转换入口。mode 不是 hex / class 时原样返回(保持原样那条路) */  function convertSiyuanStyles(md, mode) {
+    const m = String(mode || "").trim();
+    if (m !== "hex" && m !== "class") return { md: md, hexed: 0, classed: 0, unresolved: 0 };
+    clearThemeColorCache();
+
+    if (m === "hex") {
+      let hexed = 0, unresolved = 0;
+      /* 只在标签的 style="..." 里替换:代码块里恰好出现同样的字符串时不该被动到 */
+      const out = String(md).replace(/(<[a-z][^>]*?\bstyle\s*=\s*")([^"]*)(")/gi, (whole, head, decl, tail) => {
+        const next = decl.replace(SIYUAN_STYLE_VAR, (all, kind, n) => {
+          const color = siyuanThemeColor(`--b3-font-${kind}${n}`);
+          if (!color) { unresolved++; return all; }
+          hexed++;
+          return color;
+        });
+        return head + next + tail;
+      });
+      return { md: out, hexed: hexed, classed: 0, unresolved: unresolved };
+    }
+
+    /* class 模式:先把 color / background-color 抠成类名,剩下的声明留在 style 里。
+       顺序不能反 —— 先处理 background-color,否则 "background-color:" 里的
+       "color:" 会被后一条正则一起吃掉 */
+    let classed = 0;
+    const out = String(md).replace(/<span\b([^>]*)>/gi, (whole, attrs) => {
+      const styleM = attrs.match(/\sstyle\s*=\s*"([^"]*)"/i);
+      if (!styleM) return whole;
+      const classes = [];
+      let decl = styleM[1];
+      decl = decl.replace(/background-color\s*:\s*var\(\s*--b3-font-background(\d+)\s*\)\s*;?/gi, (x, n) => {
+        classes.push(`sy-bg-${n}`);
+        return "";
+      });
+      decl = decl.replace(/(^|;)\s*color\s*:\s*var\(\s*--b3-font-color(\d+)\s*\)\s*;?/gi, (x, head, n) => {
+        classes.push(`sy-c-${n}`);
+        return head;
+      });
+      if (!classes.length) return whole;
+      classed += classes.length;
+
+      let next = attrs.replace(styleM[0], "");
+      const rest = decl.replace(/\s*;+\s*/g, ";").replace(/^;+|;+$/g, "").trim();
+      if (rest) next += ` style="${rest}"`;
+      const classM = next.match(/\sclass\s*=\s*"([^"]*)"/i);
+      if (classM) next = next.replace(classM[0], ` class="${classM[1]} ${classes.join(" ")}"`);
+      else next += ` class="${classes.join(" ")}"`;
+      return `<span${next}>`;
+    });
+    return { md: out, hexed: 0, classed: classed, unresolved: 0 };
+  }
+
+  /* ============================================================
+   * 块级背景色 → 带 class 的 span
+   *
+   * 思源里给整段文字上的「块背景色 / 卡片色」是存在段落块的 IAL 上的:
+   *   {: id="..." style="background-color: var(--b3-card-error-background); ..."}
+   * 可是导出 Markdown 时这个 IAL 被整个丢掉 —— Markdown 没有块级样式的语法。
+   * 于是博客里那一段就成了光秃秃的文字,也就是「颜色那排第一行不生效」。
+   *
+   * 补救分三步:
+   *   1. 去 SQL 里把这个文档中带背景色的块 id 捞出来
+   *   2. 逐个问内核要单块 kramdown(这个版本是带 IAL 的),
+   *      去掉 IAL 行就得到「这一块自己的 Markdown 原文」
+   *   3. 拿这段原文去整篇里定位,换成一个 span
+   *
+   * 为什么是 span 而不是 div:marked 遇到 <div> 会把里面的内容当纯 HTML,
+   * 行内代码、加粗全都变回字面量;而 <span> 是行内标签,里面的 Markdown
+   * 照常解析。整块的观感(独占一行、内边距、圆角)交给博客 CSS 的
+   * .sy-block{display:block} 去做。
+   *
+   * 必须放在图片换链接之前:定位靠的是「这一块的原文」,
+   * 链接一旦被换成图床地址,就和 kramdown 里的原文对不上了。
+   * ============================================================ */
+
+  /* 思源只有这四种卡片色,对应 --b3-card-<kind>-background / -color */
+  const SY_BLOCK_KINDS = ["error", "warning", "info", "success"];
+
+  /* 从 style 声明里取颜色:是 var(--x) 就按当前主题算成具体值,
+     本来就是 #hex / rgb() 就原样用。取不到返回空串。 */
+  function styleColorOf(style, prop) {
+    const re = new RegExp(`${prop}\\s*:\\s*([^;]+)`, "i");
+    const m = String(style || "").match(re);
+    if (!m) return "";
+    const raw = m[1].trim();
+    const varM = raw.match(/^var\(\s*(--[\w-]+)\s*(?:,[^)]*)?\)$/);
+    if (!varM) return raw;
+    return siyuanThemeColor(varM[1]) || "";
+  }
+
+  /* mode: class → 用 sy-block-<kind> 类名,颜色交给博客 CSS;
+     hex → 按当前主题算成具体色值内联进去,博客不动也能看出效果 */
+  async function wrapStyledBlocks(docId, md, mode, log) {
+    let rows = [];
+    try {
+      rows = await kernelJson("/api/query/sql", {
+        stmt: `select id, type, ial from blocks where root_id = '${docId}' and type in ('p','h') and ial like '%background-color%'`,
+      }) || [];
+    } catch (e) {
+      log(`块级背景:读块属性失败(${errText(e)}),这些段落先跳过`, "warn");
+      return { md: md, wrapped: 0, skipped: 0 };
+    }
+    if (!Array.isArray(rows) || !rows.length) return { md: md, wrapped: 0, skipped: 0 };
+
+    let out = md, wrapped = 0, skipped = 0;
+    for (const row of rows) {
+      const styleM = String(row.ial || "").match(/style="([^"]*)"/);
+      if (!styleM) continue;
+      const style = styleM[1];
+
+      /* 这一块自己的 Markdown 原文。IAL 在 kramdown 里总是独立一行 */
+      let blockMd = "";
+      try {
+        const kd = await kernelJson("/api/block/getBlockKramdown", { id: row.id });
+        blockMd = String((kd && kd.kramdown) || "")
+          .split("\n")
+          .filter((line) => !/^\{:.*\}\s*$/.test(line))
+          .join("\n")
+          .trim();
+      } catch (e) {
+        skipped++;
+        continue;
+      }
+      if (!blockMd || out.indexOf(blockMd) === -1) { skipped++; continue; }
+
+      const kind = (style.match(/--b3-card-([a-z]+)-background/) || [])[1] || "";
+      let open = "";
+      if (mode === "class" && SY_BLOCK_KINDS.indexOf(kind) >= 0) {
+        open = `<span class="sy-block sy-block-${kind}">`;
+      } else {
+        /* 自定义颜色 / 烘焙模式:把两条颜色声明抽出来内联。
+           取 color 之前先把 background-color 那条删掉 ——
+           "-color" 在 background-color 里也算一个词边界,不删会重复取到背景值 */
+        const decls = [];
+        const bg = styleColorOf(style, "background-color");
+        const fg = styleColorOf(style.replace(/background-color\s*:[^;]+;?/gi, ""), "color");
+        if (bg) decls.push(`background-color:${bg}`);
+        if (fg) decls.push(`color:${fg}`);
+        if (!decls.length) { skipped++; continue; }
+        open = `<span class="sy-block" style="${decls.join(";")}">`;
+      }
+      /* 只换第一处:同一段文字在一篇里重复出现时,只处理开头那次 */
+      const at = out.indexOf(blockMd);
+      out = out.slice(0, at) + `${open}${blockMd}</span>` + out.slice(at + blockMd.length);
+      wrapped++;
+    }
+    return { md: out, wrapped: wrapped, skipped: skipped };
+  }
+
   /* 把 Markdown 里的本地图片全部上传到博客园并替换链接。
      上传结果按资源路径缓存(assetCache),同一张图重复发布不会重复上传。 */
   async function uploadDocImages(plugin, md, log) {
@@ -2250,6 +2537,104 @@
     return { md: applyUrlMap(md, urlMap), uploaded: uploaded, cached: cached, failed: failed };
   }
 
+  /* ============================================================
+   * 封面图(cover):本地挑一张 → 上传 → 地址写回属性
+   *
+   * 正文图片是「发布时批量换链接」,封面不行 —— 它在写文章之前就得有一个
+   * 确定的地址,而且只有一张。所以这一步做成发布弹窗里的一枚按钮:
+   * 选图 → 立刻上传 → 把拿到的地址写进文档的 custom-cover,
+   * 发布时照常由 buildHexoFrontMatter 写进 front-matter 的 cover 那一行。
+   *
+   * 去处跟「本地图片处理」那条设置保持一致(见 uploadCoverImage):
+   *   repo    → 复制进博客仓库,写站内路径
+   *   cnblogs → 博客园图床(登录着才走它)
+   *   其余    → PicGo(和正文图片同一条路)
+   * 用户在设置里选了「复制进仓库」,封面却偷偷跑到图床上,是会来问的。
+   * ============================================================ */
+
+  /* 系统文件框里挑的那张图 → 字节 + 文件名。
+     走 FileReader 而不是 file.path:Electron 32 起 File.path 被移除了,
+     只有 webUtils 能给出路径;而拿不到路径时,读字节这条路照样通 */
+  function readPickedImageFile(file) {
+    return new Promise((resolve, reject) => {
+      if (!file) { reject(new Error("没有拿到图片")); return; }
+      if (Number(file.size || 0) > 32 * 1024 * 1024) {
+        reject(new Error("图片超过 32 MB,先压一下再传吧"));
+        return;
+      }
+      const fr = new FileReader();
+      fr.onload = () => {
+        const buf = fr.result;
+        if (!buf || !buf.byteLength) { reject(new Error("图片内容是空的")); return; }
+        resolve({ bytes: buf, name: String(file.name || "cover.png") });
+      };
+      fr.onerror = () => reject(new Error("读取图片失败(可能已经不在原位置了)"));
+      fr.readAsArrayBuffer(file);
+    });
+  }
+
+  /* 外部来的字节 → 临时文件:PicGo 只吃本地路径,喂不了字节流 */
+  function writeTempImageFile(bytes, name) {
+    const env = hexoNodeEnv();
+    if (!env) throw hexoEnvError();
+    const osMod = nodeRequire("os");
+    const dir = joinPath(env.path, (osMod && osMod.tmpdir ? osMod.tmpdir() : "."), "qy-picgo");
+    env.fs.mkdirSync(dir, { recursive: true });
+    const file = joinPath(env.path, dir, hexoAssetName(name || "cover.png"));
+    env.fs.writeFileSync(file, Buffer.from(bytes));
+    return file;
+  }
+
+  /* 封面图上传:按设置挑去处,返回能直接写进 front-matter 的地址 */
+  async function uploadCoverImage(plugin, image, log) {
+    const env = hexoNodeEnv();
+    if (!env) throw hexoEnvError();
+    const mode = String(plugin.data.hexoImageMode || "").trim() || HEXO_DEFAULTS.hexoImageMode;
+    const info = extMime(image.name) || { ext: "png", mime: "image/png" };
+
+    /* 复制进博客仓库:直接从站点里引用,不必过图床 */
+    if (mode === "repo") {
+      const root = String(plugin.data.hexoRoot || "").trim();
+      if (!root) throw new Error("还没填博客根目录,没法把封面图复制进仓库");
+      const dir = String(plugin.data.hexoAssets || "").trim().replace(/\\/g, "/") || HEXO_ASSETS_DIR;
+      const name = hexoAssetName(image.name);
+      const target = joinPath(env.path, root, dir, name);
+      env.fs.mkdirSync(env.path.dirname(target), { recursive: true });
+      env.fs.writeFileSync(target, Buffer.from(image.bytes));
+      const url = `${hexoAssetUrlOf(plugin.data)}/${name}`;
+      log(`封面图已复制进仓库:${dir}/${name}`, "ok");
+      return url;
+    }
+
+    /* 博客园图床:设置里选了它、而且登录着 */
+    if (mode === "cnblogs" && plugin._hasMetaAuth()) {
+      const url = await cnbUploadImage(plugin._metaAuth(), `cover.${info.ext}`, info.mime, image.bytes);
+      log("封面图已上传到博客园图床", "ok");
+      return url;
+    }
+
+    /* 其余一律走 PicGo(正文图片也是这么走的):先 HTTP 服务,连不上再调 PicGo.exe */
+    const file = writeTempImageFile(image.bytes, image.name);
+    const server = String(plugin.data.hexoPicgoServer || "").trim() || PICGO_SERVER_DEFAULT;
+    const exe = String(plugin.data.hexoPicgoPath || "").trim();
+    let remote = "";
+    try {
+      const list = await picgoUploadByServer(server, [file]);
+      remote = (list && list[0]) || "";
+    } catch (e) {
+      /* 没配 PicGo.exe 就没第二条路可试了 —— 这时给一句人话,
+         别把 ECONNREFUSED 原样甩给用户 */
+      if (!exe) {
+        throw new Error(`连不上 PicGo 服务(${server})—— 先把 PicGo 打开,或在设置里填上 PicGo.exe 的路径。原始错误:${errText(e)}`);
+      }
+      log(`PicGo 服务没连上(${errText(e)}),改调 PicGo.exe 再试一次`, "warn");
+      remote = await picgoUploadByCli(exe, file);
+    }
+    if (!remote) throw new Error("PicGo 没给出图片地址");
+    log("封面图已上传到图床", "ok");
+    return remote;
+  }
+
   /* 思源的工作空间根目录 —— 插件数据就存在它下面的 data/storage/petal/<插件名>/
      (来自 conf.json 的 system.workspaceDir,思源把它挂在 window.siyuan.config 上) */
   function workspaceDir() {
@@ -2272,6 +2657,29 @@
     const env = hexoNodeEnv();
     if (!env) return false;
     try { return env.fs.existsSync(p); } catch (e) { return false; }
+  }
+
+  /* 从一篇已经存在的 .md 里读 front-matter 的 date。
+     重新发布时要拿它当「这篇文章的创建时间」—— front-matter 的 date
+     是创建时间,不是更新时间,每点一次发布就刷成今天是不对的。
+     只认开头那一段 --- … ---,读不到就返回空(交给调用方兜底) */
+  function readFrontMatterDate(file) {
+    const env = hexoNodeEnv();
+    if (!env || !file) return "";
+    try {
+      if (!env.fs.existsSync(file)) return "";
+      const st = env.fs.statSync(file);
+      if (!st || st.size > 512 * 1024) return "";   /* 正常文章远小于这个数 */
+      const text = String(env.fs.readFileSync(file, "utf8"));
+      /* 开头可能是 BOM,也可能直接就是 --- */
+      const m = text.match(/^\uFEFF?---\r?\n([\s\S]*?)\r?\n---/);
+      if (!m) return "";
+      const hit = m[1].split(/\r?\n/).find((line) => /^date\s*:/.test(String(line).trim()));
+      if (!hit) return "";
+      return String(hit).replace(/^date\s*:/, "").trim().replace(/^['"]|['"]$/g, "").trim();
+    } catch (e) {
+      return "";
+    }
   }
 
   /* 剥掉 ansi 颜色码:hexo / git 的输出带着转义序列,直接塞进日志框会变成乱码 */
@@ -2501,8 +2909,15 @@
       if (!HEXO_IMG_MODES.some((m) => m.value === this.data.hexoImageMode)) {
         this.data.hexoImageMode = HEXO_DEFAULTS.hexoImageMode;
       }
+      if (!HEXO_STYLE_MODES.some((m) => m.value === this.data.hexoStyleMode)) {
+        this.data.hexoStyleMode = HEXO_DEFAULTS.hexoStyleMode;
+      }
       if (typeof this.data.hexoMappings !== "object" || !this.data.hexoMappings) {
         this.data.hexoMappings = {};
+      }
+      /* 两张图床缓存各自独立:博客园一张、PicGo 一张,清空入口也分开 */
+      if (typeof this.data.picgoCache !== "object" || !this.data.picgoCache) {
+        this.data.picgoCache = {};
       }
       /* 设置里「常驻属性」那张表:[{ key, value }],顺序就是用户排的顺序。
          它不进 HEXO_DEFAULTS(那里只认字符串 / 布尔,数组会被当成类型不对清掉) */
@@ -2512,6 +2927,16 @@
       if (!this.data.fixedAttrSkips || typeof this.data.fixedAttrSkips !== "object") {
         this.data.fixedAttrSkips = {};
       }
+      /* 候选浮层里被用户移除的「记忆」:{ tags: [], categories: [], repodir: [] }。
+         标签 / 分类 / 仓库目录每回都是实时扫出来的,插件没法去改思源的数据或
+         删掉真实文件夹,所以这里只记「哪些不要出现在候选里」,随时可以恢复。
+         按类型分开存,免得删了一个标签,把同名的目录也一起藏了 */
+      if (!this.data.suggestHidden || typeof this.data.suggestHidden !== "object") {
+        this.data.suggestHidden = {};
+      }
+      ["tags", "categories", "repodir"].forEach((k) => {
+        if (!Array.isArray(this.data.suggestHidden[k])) this.data.suggestHidden[k] = [];
+      });
       /* 思源存不下的属性名(带下划线 / 大写 / 中文)存在这里:
          { docId: [{ key, value }] } —— 思源 v3.8 起属性名只许小写字母+数字+连字符,
          像 swiper_index 这种写块属性会被内核直接拒掉,只能由插件替它保管,
@@ -2524,6 +2949,14 @@
         this.data.lastTarget = "cnblogs";
       }
       this._ui.target = this.data.lastTarget;
+      /* 「添加文档」弹窗里那排「发到」的上次选择("" / cnblogs / hexo)。
+         和上面的 lastTarget(发布弹窗的目标)不是一回事:这里还多一个「先不指定」,
+         而且它决定的是新加进清单的文档归到哪个平台。老数据没这个字段就沿用
+         原来的默认「先不指定」,不会突然替用户选一个平台 */
+      if (this.data.lastPickTarget !== "" && this.data.lastPickTarget !== "cnblogs"
+          && this.data.lastPickTarget !== "hexo") {
+        this.data.lastPickTarget = "";
+      }
       /* 发布清单 / 本地关联每页条数(设置页「列表显示」里可改) */
       this.data.listPageSize = normListPageSize(this.data.listPageSize);
       if (typeof this.data.mappings !== "object" || !this.data.mappings) this.data.mappings = {};
@@ -3004,6 +3437,8 @@
      *   两个平台要办的事差得太远 —— 一个要联网、有账号与分类合集,
      *   一个是本地文件、有仓库路径、要跑部署 —— 所以各给一页。
      *   结构一样:顶部信息卡 + 待发布 + 已发布。
+     *   「添加文档」只归发布清单管:这里不给添加入口,只留一条去清单的路,
+     *   免得两处都能加、清单里的分配状态对不上。
      * ============================================================ */
 
     _renderCnblogsView(main) {
@@ -3025,15 +3460,16 @@
           <section class="LightgardenSection">
             <div class="LightgardenSection__head">
               <div class="LightgardenSection__name">待发布<span class="LightgardenSection__count" data-role="pending-count"></span></div>
-              <button type="button" class="LightgardenBtn LightgardenBtn--primary LightgardenBtn--small" data-role="add-docs">
-                ${lgIcon("iconAdd")}添加文档
+              <button type="button" class="LightgardenBtn LightgardenBtn--ghost LightgardenBtn--small" data-role="goto-queue"
+                      title="添加文档请到「发布清单」">
+                ${lgIcon("iconInbox")}去发布清单
               </button>
             </div>
             <div class="LightgardenSection__hint">
               发布清单里勾了「${name}」、还没发出去的文档。${isHexo
                 ? "点行尾的纸飞机就发到博客仓库,元信息取自文档的「笔记属性」。"
                 : "点行尾的纸飞机填好摘要与分类就能发出去。"}
-              还没勾平台的还留在清单里,等你去分配。
+              要加新文档,请到「发布清单」点「添加文档」并勾上${name}。
             </div>
             <div class="LightgardenTableScroll">
               <table class="LightgardenTable LightgardenDocTable LightgardenDbTable">
@@ -3076,7 +3512,9 @@
       this._paintMappedList(platform);
       this._refreshQueueTitles();
       if (!isHexo) this._ensureTaxonomy();
-      main.querySelector('[data-role="add-docs"]').addEventListener("click", () => this._openAddDocsModal());
+      /* 这里只跳过去,不直接开添加弹窗 —— 添加与分配始终发生在发布清单 */
+      const goQueue = main.querySelector('[data-role="goto-queue"]');
+      if (goQueue) goQueue.addEventListener("click", () => this._switchView("queue"));
       const goSet = main.querySelector('[data-role="goto-settings"]');
       if (goSet) goSet.addEventListener("click", () => this._switchView("settings"));
       /* 头像:点一下可以填/换图片地址(接口拿不到头像时的兜底) */
@@ -3325,6 +3763,7 @@
          弹窗只做只读预览,并标出每一项是从哪来的。
          真正需要用户决定的只剩「放哪个子目录 / 叫什么文件名」。 */
       const imgModeLabel = (HEXO_IMG_MODES.find((m) => m.value === this.data.hexoImageMode) || HEXO_IMG_MODES[0]).label;
+      const styleModeLabel = (HEXO_STYLE_MODES.find((m) => m.value === this.data.hexoStyleMode) || HEXO_STYLE_MODES[0]).label;
       /* 顺序按「点发布前的确认动线」排:
          要改的(标题 / 落点)在前,核对性的(笔记属性)在后 ——
          弹窗内容比可视区高,靠后的部分要滚一下才露出来 */
@@ -3343,6 +3782,7 @@
           <div class="LightgardenField">
             <label class="LightgardenCheck"><input type="checkbox" data-role="f-hexo-deploy" ${form.hexoDeploy !== false ? "checked" : ""}>写入后执行部署命令</label>
             <div class="LightgardenField__hint">图片处理:${escHtml(imgModeLabel)}(在设置里可改)</div>
+            <div class="LightgardenField__hint">文字颜色与底色:${escHtml(styleModeLabel)}(在设置里可改)</div>
           </div>`;
 
       const body = `
@@ -3558,9 +3998,13 @@
          fixedWritten:真正会写进 front-matter 的那些(空值不写) */
       const fixed = fixedAll.filter((x) => !docKeys.has(x.key.toLowerCase()) && skips.indexOf(x.key.toLowerCase()) < 0);
       const fixedWritten = fixed.filter((x) => x.value);
+      /* date 没写在文档属性里时,别再拿「现在」顶上:那等于每点一次发布
+         就把文章的创建时间改成今天。沿用首次发布的时间(见 _firstPublishDate),
+         首次发布才用当下时间 —— 那一次也就是它的创建时间 */
+      const firstDate = this._firstPublishDate();
       return {
         title: { v: String(form.title || a.title || "").trim(), from: "文档标题" },
-        date: pick(a.date, fmtYmdHms(new Date()), "当前时间"),
+        date: pick(a.date, firstDate || fmtYmdHms(new Date()), firstDate ? "首次发布" : "当前时间"),
         author: pick(a.author, String(this.data.hexoAuthor || "").trim(), "设置默认"),
         /* 标签:属性里写了 custom-tags 就用它,否则用文档里的 #标签# */
         tags: pick(a.tags, (form.docTags || []).join(", "), "文档 #标签#"),
@@ -3574,6 +4018,25 @@
         fixedWritten: fixedWritten,
         extras: docExtras.concat(fixedWritten),
       };
+    }
+
+    /* 这篇文章的「首次发布时间」。
+       优先级:目标 .md 里已经写着的 date > 本插件上一次发布记下的 date > 空。
+       「文件优先」是有意的:文章现在写着什么日期就用什么 ——
+       你手动改过 .md 里的 date,重新发布不会把它改回去。
+       文件不存在(改了落点 / 被删了)时用记录里存的那份兜底;
+       两样都没有才是真的第一次发,调用方用当下时间。 */
+    _firstPublishDate() {
+      const docId = this._ui.selectedDocId;
+      const rec = (docId && this.data.hexoMappings && this.data.hexoMappings[docId]) || null;
+      if (String(this.data.hexoRoot || "").trim()) {
+        try {
+          const fromFile = readFrontMatterDate(this._hexoTargetPath().abs);
+          if (fromFile) return fromFile;
+        } catch (e) { /* 读不到就往下走记录 */ }
+      }
+      if (rec && rec.date) return String(rec.date).trim();
+      return "";
     }
 
     /* 「笔记属性」那张卡:把文档属性直接摊开,而且**就地可改** ——
@@ -3602,10 +4065,13 @@
           key: ex.key, icon: "iconMenu", attr: `custom-${ex.key}`, local: true, m: { v: ex.value },
         })))
         .concat([
-          { key: "date", icon: "iconMenu", attr: "custom-date", m: meta.date },
+          /* date 加一句说明:不然「重发之后这里还是旧时间」会让人以为是 bug */
+          { key: "date", icon: "iconMenu", attr: "custom-date", m: meta.date,
+            tip: "date 是文章的创建时间:重新发布会沿用第一次发布的时间,不会被刷成今天;想改就直接改这里" },
           { key: "tags", icon: "iconTag", attr: "custom-tags", m: meta.tags, suggest: "tags" },
           { key: "categories", icon: "iconMenu", attr: "custom-categories", m: meta.categories, suggest: "categories" },
-          { key: "cover", icon: "iconMenu", attr: "custom-cover", m: meta.cover },
+          /* cover 多一枚「选图」按钮(见 _coverPickHtml):选张本地图就能传上图床,地址自动填进来 */
+          { key: "cover", icon: "iconMenu", attr: "custom-cover", m: meta.cover, cover: true },
         ]);
       /* 这篇文档单独去掉的那几条常驻属性:给一条「恢复」,不然就没地方改回来了 */
       const skippedRows = this.data.hexoFixedAttrsOn === false
@@ -3615,8 +4081,14 @@
           <div class="LightgardenField" data-role="meta-card">
             <label class="LightgardenField__label">笔记属性</label>
             <div class="LightgardenMeta">
+              ${this._ui.docAttrsStale ? `
+              <div class="LightgardenMeta__stale">
+                ${lgIcon("iconTriangleAlert")}
+                <span>这次没从思源读到这篇文档的属性(内核没回话),下面可能是旧的或空的 —— 点右边重读一次更稳妥。</span>
+                <button type="button" class="LightgardenMeta__staleBtn" data-role="meta-reload">重读</button>
+              </div>` : ""}
               ${rows.map((r) => `
-                <div class="LightgardenMeta__row${r.fixed || r.local ? " LightgardenMeta__row--tagged" : ""}">
+                <div class="LightgardenMeta__row${r.fixed || r.local ? " LightgardenMeta__row--tagged" : ""}${r.cover ? " LightgardenMeta__row--cover" : ""}">
                   <span class="LightgardenMeta__icon">${lgIcon(r.icon)}</span>
                   <span class="LightgardenMeta__key">${escHtml(r.key)}</span>
                   <input class="LightgardenMeta__input" type="text" spellcheck="false" autocomplete="off"
@@ -3624,7 +4096,9 @@
                          ${r.fixed ? 'data-meta-fixed="1"' : ""}${r.local ? ' data-meta-local="1"' : ""}
                          ${r.suggest ? `data-suggest="${escHtml(r.suggest)}"` : ""}
                          data-orig="${escHtml(r.m.v || "")}"
-                         value="${escHtml(r.m.v || "")}" placeholder="${r.attr === "__title" ? "文章标题" : "没有值"}">
+                         value="${escHtml(r.m.v || "")}" placeholder="${r.attr === "__title" ? "文章标题" : "没有值"}"
+                         ${r.tip ? `title="${escHtml(r.tip)}"` : ""}>
+                  ${r.cover ? this._coverPickHtml(r.m.v) : ""}
                   <button type="button" class="LightgardenMeta__more" data-role="meta-more" title="更多操作">${lgIcon("iconMore")}</button>
                   ${r.fixed ? `<span class="LightgardenMeta__badge" title="来自「Hexo 博客 → 常驻属性」,每篇都会带上;在这里改只对这篇生效">常驻</span>` : ""}
                   ${r.local ? `<span class="LightgardenMeta__badge LightgardenMeta__badge--local" title="思源不允许属性名带下划线 / 大写 / 中文,这条由插件保管,思源的属性面板里看不到;发布时会原样写进 front-matter">插件</span>` : ""}
@@ -3642,13 +4116,105 @@
             <div class="LightgardenField__hint">
               值可以直接改,改完写回文档的「笔记属性」,思源那边的属性面板也会同步。
               ${meta.fixed.length ? "带「常驻」的行来自插件设置,每篇都会带上。" : ""}
+              cover 行尾的图片按钮${this._coverHintWord()}(直接把图拖到那一行也行),地址自动填进 cover。
             </div>
           </div>`;
+    }
+
+    /* 封面按钮把图送去哪儿 —— 提示文案跟着「本地图片处理」那条设置走,
+       别嘴上说传图床、实际却复制进了仓库 */
+    _coverHintWord() {
+      const mode = String(this.data.hexoImageMode || "").trim();
+      if (mode === "repo") return "会把图复制进博客仓库";
+      if (mode === "cnblogs" && this._hasMetaAuth()) return "会把图传到博客园图床";
+      return "能把本地图传上图床";
+    }
+
+    /* cover 行尾那枚「选图」按钮:还没有封面时是一枚淡图的图标;
+       已经有封面时按钮本身就是缩略图 —— 点一下都知道是「换这张」。
+       缩略图加载失败(地址写错 / 图床挂了)由 _wireMetaCard 摘掉,
+       按钮回到图标形态,不至于顶一个碎图在那儿 */
+    _coverPickHtml(url) {
+      const u = String(url || "").trim();
+      /* 只有看着像图片地址的才当缩略图;空值、带空格的怪地址一律显示图标 */
+      const thumb = !!u && !/\s/.test(u) && !/^file:/i.test(u);
+      return `<button type="button" class="LightgardenMeta__cover${thumb ? " LightgardenMeta__cover--set" : ""}"
+                data-role="meta-cover" title="${thumb ? "更换封面图(上传到图床)" : "上传封面图(上传到图床)"}">
+                <span class="LightgardenMeta__coverIcon">${lgIcon("iconImage")}</span>
+                ${thumb ? `<img class="LightgardenMeta__coverImg" src="${escHtml(u)}" alt="">` : ""}
+              </button>`;
     }
 
     /* 笔记属性卡的接线:每条值的输入框 + 底部「添加属性」 + 整行右键菜单 */
     _wireMetaCard(mask) {
       if (!mask) return;
+      /* 读属性失败那条提示上的「重读」:手动再问内核要一次 */
+      const reload = mask.querySelector('[data-role="meta-reload"]');
+      if (reload) {
+        reload.addEventListener("click", async (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          reload.disabled = true;
+          reload.textContent = "重读中…";
+          try {
+            await this._ensureDocAttrs(this._ui.selectedDocId, true);
+          } catch (err) { /* 读不到下面照样重画,提示还在 */ }
+          if (this._ui.docAttrsStale) {
+            showMessage(`${NAME}:还是没读到笔记属性,稍等一下再点一次「重读」`);
+          }
+          this._repaintMetaCard();
+        });
+      }
+      /* cover 行尾的选图按钮:点一下开系统文件框,选完立刻上传 */
+      const pickCover = mask.querySelector('[data-role="meta-cover"]');
+      if (pickCover) {
+        const img = pickCover.querySelector(".LightgardenMeta__coverImg");
+        if (img) {
+          img.addEventListener("error", () => {
+            img.remove();
+            pickCover.classList.remove("LightgardenMeta__cover--set");
+          });
+        }
+        pickCover.addEventListener("click", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          this._pickCoverImage(pickCover);
+        });
+        /* 拖一张图到 cover 那一行上也能传:选图框和拖拽两条路都通。
+           行上要 preventDefault,不然思源会把这次拖拽当成往编辑器里插图 */
+        const coverRow = pickCover.closest(".LightgardenMeta__row");
+        if (coverRow) {
+          const hasFiles = (e) => {
+            const dt = e.dataTransfer;
+            if (!dt) return false;
+            if (dt.files && dt.files.length) return true;
+            return !!(dt.types && Array.prototype.indexOf.call(dt.types, "Files") >= 0);
+          };
+          const unlit = () => coverRow.classList.remove("LightgardenMeta__row--drop");
+          coverRow.addEventListener("dragover", (e) => {
+            if (!hasFiles(e)) return;
+            e.preventDefault();
+            e.stopPropagation();
+            try { e.dataTransfer.dropEffect = "copy"; } catch (err) { /* 老内核只读 */ }
+            coverRow.classList.add("LightgardenMeta__row--drop");
+          });
+          coverRow.addEventListener("dragleave", unlit);
+          coverRow.addEventListener("dragend", unlit);
+          coverRow.addEventListener("drop", (e) => {
+            if (!hasFiles(e)) return;
+            e.preventDefault();
+            e.stopPropagation();
+            unlit();
+            const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+            if (!f) return;
+            if (f.type && !/^image\//.test(f.type)) {
+              showMessage(`${NAME}:只能拖图片进来(这张是 ${f.type})`, "error");
+              return;
+            }
+            this._uploadCoverImage(f, pickCover);
+          });
+        }
+      }
       mask.querySelectorAll("[data-meta-attr]").forEach((input) => {
         input.addEventListener("change", () => this._commitMetaAttr(input));
         input.addEventListener("keydown", (e) => {
@@ -3756,6 +4322,103 @@
       });
     }
 
+    /* 选封面图:走系统文件选择框。
+       <input type=file> 在 Electron 渲染进程里弹的就是原生对话框 ——
+       不用自己拼一个路径输入框,也不怕路径里带空格 / 中文。
+       选完立刻上传,拿到地址直接写进 cover 属性:用户不用再去 PicGo 里
+       手动传一遍、再复制地址回来贴 */
+    _pickCoverImage(btn) {
+      if (!hexoNodeEnv()) {
+        showMessage(`${NAME}:${errText(hexoEnvError())}`, "error");
+        return;
+      }
+      if (!this._ui.selectedDocId) {
+        showMessage(`${NAME}:先选一篇要发布的文档`, "error");
+        return;
+      }
+      /* 用户点「取消」不会触发 change,那个 input 就留在 body 里了(看不见也摸不着),
+         所以每次开框前先清掉上一次的 */
+      document.querySelectorAll('input[data-role="qy-cover-file"]').forEach((el) => {
+        try { el.remove(); } catch (e) { /* 已经不在了 */ }
+      });
+      const input = document.createElement("input");
+      input.type = "file";
+      input.setAttribute("data-role", "qy-cover-file");
+      input.accept = "image/*";
+      input.style.cssText = "position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0";
+      input.addEventListener("change", () => {
+        const f = input.files && input.files[0];
+        try { input.remove(); } catch (e) { /* 忽略 */ }
+        if (f) this._uploadCoverImage(f, btn);
+      });
+      document.body.appendChild(input);
+      try { input.click(); } catch (e) {
+        try { input.remove(); } catch (e2) { /* 忽略 */ }
+      }
+    }
+
+    /* 上传封面 → 写回 cover 属性。
+       整个过程不弹别的窗口:按钮自己转圈,日志区跟着打一行;
+       传完重画这张卡,缩略图与 data-orig 一起换成新地址 —— 发布时
+       _hexoMeta 从刚重读的属性里取 cover,front-matter 那一行就是图床地址了 */
+    async _uploadCoverImage(file, btn) {
+      const docId = this._ui.selectedDocId;
+      if (!docId) return;
+      /* 文件框里手打一个非图片文件名也能选进来 —— 先挡一下,别把 pdf 传成封面 */
+      if (file.type && !/^image\//.test(file.type)) {
+        showMessage(`${NAME}:封面得是图片(这个是 ${file.type})`, "error");
+        return;
+      }
+      const kb = Math.max(1, Math.round(Number(file.size || 0) / 1024));
+      this._log(`正在上传封面图:${file.name || "封面"}(${kb} KB)`);
+      if (btn) {
+        btn.disabled = true;
+        btn.classList.add("LightgardenMeta__cover--busy");
+        btn.innerHTML = `<span class="LightgardenSpinner LightgardenSpinner--btn"></span>`;
+      }
+      try {
+        const image = await readPickedImageFile(file);
+        const url = await uploadCoverImage(this, image, (msg, cls) => this._log(msg, cls));
+        await this._saveAttrValue(docId, "custom-cover", url);
+        this._noteAttrInCache(docId, "custom-cover", url);
+        await this._ensureDocAttrs(docId, true);
+        this._log(`封面已填进笔记属性 cover:${url}`, "ok");
+        showMessage(`${NAME}:封面图已上传,地址已填进 cover`);
+      } catch (e) {
+        this._log(`封面图上传失败:${errText(e)}`, "err");
+        showMessage(`${NAME}:封面图上传失败 —— ${errText(e)}`, "error");
+      }
+      /* 成功失败都重画:成功后要换成新缩略图 / 新 data-orig,
+         失败后要把转圈还原成原来的图标 */
+      this._repaintMetaCard();
+    }
+
+    /* —— 候选浮层的「隐藏名单」——
+       用户点条目右侧的 × 把不想要的记忆移走;这里只存名字,
+       不碰文档属性 / 磁盘上的文件夹,所以误删了在点「管理」里恢复就行。 */
+    _suggestHidden(kind) {
+      const map = this.data.suggestHidden || (this.data.suggestHidden = {});
+      if (!Array.isArray(map[kind])) map[kind] = [];
+      return map[kind];
+    }
+
+    _hideSuggest(kind, value) {
+      const v = String(value || "").trim();
+      if (!v) return;
+      const list = this._suggestHidden(kind);
+      if (!list.includes(v)) list.push(v);
+      this._flushSave();
+    }
+
+    _unhideSuggest(kind, value) {
+      const v = String(value || "").trim();
+      if (!v) return;
+      const list = this._suggestHidden(kind);
+      const at = list.indexOf(v);
+      if (at >= 0) list.splice(at, 1);
+      this._flushSave();
+    }
+
     /* 标签候选:思源里所有的 #标签#,从 blocks.tag 里拆出来 */
     async _loadTagPool() {
       if (Array.isArray(this._ui.tagPool)) return this._ui.tagPool;
@@ -3849,14 +4512,18 @@
       if (!s || s.inputEl !== input) this._openSuggest(input);
     }
 
-    /* 标签 / 分类的候选浮层:点输入框(或整行)就弹出来,边打边过滤,点一项填进去。
+    /* 标签 / 分类 / 仓库目录的候选浮层:点输入框(或整行)就弹出来,边打边过滤,
+       点一项填进去;条目右侧的 × 把不想要的记忆移走,底部「管理」里能逐项恢复。
+       隐藏名单存在 data.suggestHidden —— 只挡候选,不动文档属性,
+       更不会删掉仓库里真实存在的文件夹。
        挂在 body 上、用 fixed 定位 —— 卡片所在的滚动容器会把浮层裁掉。
-       三处讲究:
+       四处讲究:
        1) 先把空壳挂出来再去读候选池:池子要过一趟 SQL(几十到几百毫秒),
           按老写法这期间界面上什么都没有,看着就像「点了没反应」;
        2) 读池子期间用户可能又点了别的输入框,回来要认一下还是不是自己那一轮,
           否则会把后来的那个浮层的内容写串;
-       3) 下方放不下就往上翻 —— 笔记属性卡在弹窗靠底部的位置,不然列表会掉到窗口外 */
+       3) 下方放不下就往上翻 —— 笔记属性卡在弹窗靠底部的位置,不然列表会掉到窗口外;
+       4) 点 × 只就地重画列表、不收起浮层,方便一次清掉好几条 */
     async _openSuggest(input) {
       const kind = input.getAttribute("data-suggest");
       if (!kind) return;
@@ -3908,17 +4575,50 @@
       const chosen = () => String(input.value || "").split(/[,，]/).map((x) => x.trim()).filter(Boolean);
       const items = () => Array.from(box.querySelectorAll(".LightgardenSuggest__item"));
       let active = -1;
+      /* 展开「已隐藏」那一栏的状态:一轮浮层内保持,删 / 恢复都就地重画。
+         filterKw 记住这一轮浮层「正在按什么词过滤」:删完一条要照原样重画,
+         不能拿输入框里的值重新推 —— 输入框里已经填了「随记」时,
+         那样会把列表突然缩成只剩「随记」一条。边打字时才由 onInput 更新它 */
+      let showHidden = false;
+      let filterKw = "";
       const render = (kw) => {
-        const k = String(kw || "").toLowerCase();
+        filterKw = String(kw || "");
+        const k = filterKw.toLowerCase();
         const cur = multi ? chosen() : [];
-        const list = pool.filter((t) => !k || t.toLowerCase().indexOf(k) >= 0).slice(0, 60);
-        box.innerHTML = list.length
-          ? list.map((t) => `<button type="button" class="LightgardenSuggest__item${cur.includes(t) ? " LightgardenSuggest__item--on" : ""}" data-v="${escHtml(t)}" title="${escHtml(t)}">${escHtml(t)}</button>`).join("")
-          : `<div class="LightgardenSuggest__empty">${pool.length
-            ? "没有匹配的"
-            : (kind === "tags" ? "还没有历史标签,直接输入就行"
+        const hidden = this._suggestHidden(kind).slice();
+        const visible = pool.filter((t) => !hidden.includes(t));
+        const list = visible.filter((t) => !k || t.toLowerCase().indexOf(k) >= 0).slice(0, 60);
+        const rows = list.map((t) => `
+            <div class="LightgardenSuggest__item${cur.includes(t) ? " LightgardenSuggest__item--on" : ""}" data-v="${escHtml(t)}" title="${escHtml(t)}">
+              <span class="LightgardenSuggest__label">${escHtml(t)}</span>
+              ${cur.includes(t) ? '<span class="LightgardenSuggest__check">✓</span>' : ""}
+              <button type="button" class="LightgardenSuggest__del" data-del="${escHtml(t)}"
+                      title="从候选里移除（不会改动文档或仓库文件夹）">${lgIcon("iconClose")}</button>
+            </div>`).join("");
+        let empty = "";
+        if (!list.length) {
+          empty = `<div class="LightgardenSuggest__empty">${!pool.length
+            ? (kind === "tags" ? "还没有历史标签,直接输入就行"
               : kind === "categories" ? "还没有历史分类,直接输入就行"
-              : "这个目录下还没有子文件夹")}</div>`;
+              : "这个目录下还没有子文件夹")
+            : !visible.length ? "候选都被移除了,可在下方「管理」里恢复"
+              : "没有匹配的"}</div>`;
+        }
+        /* 有隐藏项就给一条回收入口:删错了 / 以后又想用,都能找回来 */
+        const foot = hidden.length
+          ? `<div class="LightgardenSuggest__foot">
+               <span>${kind === "repodir"
+                 ? `已隐藏 ${hidden.length} 个目录 · 文件夹不会被删`
+                 : `已隐藏 ${hidden.length} 项记忆`}</span>
+               <button type="button" class="LightgardenSuggest__manage" data-role="suggest-manage">${showHidden ? "收起" : "管理"}</button>
+             </div>
+             ${showHidden ? `<div class="LightgardenSuggest__hidden">${hidden.map((v) => `
+               <div class="LightgardenSuggest__hiddenRow">
+                 <span class="LightgardenSuggest__label">${escHtml(v)}</span>
+                 <button type="button" class="LightgardenSuggest__restore" data-restore="${escHtml(v)}">恢复</button>
+               </div>`).join("")}</div>` : ""}`
+          : "";
+        box.innerHTML = rows + empty + foot;
         active = -1;
         put();
       };
@@ -3946,7 +4646,33 @@
       /* mousedown 拦一下:不然点选项的瞬间输入框先失焦,浮层就没了 */
       box.addEventListener("mousedown", (e) => e.preventDefault());
       box.addEventListener("click", (e) => {
-        const btn = e.target.closest(".LightgardenSuggest__item");
+        /* SVG 图标点到的是 <use>,它的 closest 不是每个内核都给全,兜一层父节点 */
+        const target = e.target && e.target.closest
+          ? e.target : (e.target && e.target.parentElement);
+        if (!target) return;
+        /* 删除 / 恢复 / 管理排在「选中」之前:这些按钮就长在条目里,
+           不先拦住的话,点一下 × 反而会把这个值填进输入框 */
+        const del = target.closest("[data-del]");
+        if (del) {
+          this._hideSuggest(kind, del.getAttribute("data-del"));
+          render(filterKw);
+          return;
+        }
+        const restore = target.closest("[data-restore]");
+        if (restore) {
+          this._unhideSuggest(kind, restore.getAttribute("data-restore"));
+          render(filterKw);
+          return;
+        }
+        const manage = target.closest('[data-role="suggest-manage"]');
+        if (manage) {
+          showHidden = !showHidden;
+          render(filterKw);
+          /* 恢复列表排在浮层最底下,展开后直接滚过去,别让用户还得自己找 */
+          if (showHidden) box.scrollTop = box.scrollHeight;
+          return;
+        }
+        const btn = target.closest(".LightgardenSuggest__item");
         if (btn) pick(btn);
       });
 
@@ -4085,6 +4811,7 @@
       input.disabled = true;
       try {
         await this._saveAttrValue(docId, key, "");
+        this._noteAttrInCache(docId, key, "");
         await this._ensureDocAttrs(docId, true);
         this._log(`已剪切笔记属性 ${key.replace(/^custom-/, "")} 的值`, "warn");
         this._repaintMetaCard();
@@ -4203,6 +4930,7 @@
           this._log(`这篇文档不再带常驻属性:${label}(设置里的配置保留)`, "warn");
         } else {
           await this._saveAttrValue(docId, key, "");
+          this._noteAttrInCache(docId, key, "");
           await this._ensureDocAttrs(docId, true);
           this._log(`已移除笔记属性:${label}`, "warn");
         }
@@ -4223,6 +4951,7 @@
       input.disabled = true;
       try {
         await this._saveAttrValue(docId, key, value);
+        this._noteAttrInCache(docId, key, value);
         await this._ensureDocAttrs(docId, true);
         this._rememberCats(key, value);
         this._log(`笔记属性已更新:${key.replace(/^custom-/, "")} = ${value || "(已清空)"}`, "ok");
@@ -4243,6 +4972,7 @@
       if (!docId || !key) return;
       try {
         await this._saveAttrValue(docId, key, value);
+        this._noteAttrInCache(docId, key, value);
         await this._ensureDocAttrs(docId, true);
         input.setAttribute("data-orig", value);
         this._rememberCats(key, value);
@@ -4304,14 +5034,29 @@
         const local = needLocalAttr(raw);
         const docId = this._ui.selectedDocId;
         if (!docId) return;
+        /* title 不是普通属性(它来自文档标题,卡片上那一行也是复用上面那个输入框),
+           写进 custom-title 只会在文档里留一条谁都看不见的属性 */
+        if (raw.toLowerCase() === "title") {
+          showMessage(`${NAME}:title 就是文档标题,改上面那个「文章标题」就行`);
+          return;
+        }
+        /* 空值在思源那边等于「删掉这条属性」:只填名字就回车,那一行会当场消失,
+           看着像「刚加的属性又没了」。这里先拦一下,让用户把值补上 */
+        const val = String(valInput.value || "").trim();
+        if (!val) {
+          showMessage(`${NAME}:思源存不了空的属性值 —— 给「${raw}」填个值再按回车`);
+          valInput.focus();
+          return;
+        }
         committing = true;
         try {
-          await this._saveAttrValue(docId, raw, valInput.value);
+          await this._saveAttrValue(docId, raw, val);
+          this._noteAttrInCache(docId, raw, val);
           await this._ensureDocAttrs(docId, true);
           this._log(
             local
-              ? `已添加属性:${raw} = ${String(valInput.value || "").trim() || "(空)"}(思源不允许这个名字,由插件保管,发布时照样写进 front-matter)`
-              : `已给文档添加属性:${raw} = ${String(valInput.value || "").trim() || "(空)"}`,
+              ? `已添加属性:${raw} = ${val}(思源不允许这个名字,由插件保管,发布时照样写进 front-matter)`
+              : `已给文档添加属性:${raw} = ${val}`,
             "ok"
           );
           this._repaintMetaCard();
@@ -4365,9 +5110,13 @@
         const keyEl = newRow.querySelector('[data-role="meta-new-key"]');
         const valEl = newRow.querySelector('[data-role="meta-new-val"]');
         const rawKey = String((keyEl && keyEl.value) || "").trim().replace(/^custom-/, "");
-        if (rawKey) {
-          pending.push({ key: `custom-${rawKey}`, value: String((valEl && valEl.value) || "").trim() });
+        const rawVal = String((valEl && valEl.value) || "").trim();
+        if (rawKey && rawVal) {
+          pending.push({ key: `custom-${rawKey}`, value: rawVal });
           this._log(`「添加属性」那一行还没确认,先按填的内容写进文档属性:${rawKey}`, "warn");
+        } else if (rawKey) {
+          /* 只填了名字:思源存不了空属性,写进去等于删掉,干脆跳过并说一声 */
+          this._log(`「添加属性」那一行的「${rawKey}」还没填值,思源存不了空属性,这次跳过它`, "warn");
         }
       }
       scope.querySelectorAll("[data-meta-attr]").forEach((input) => {
@@ -4380,6 +5129,7 @@
       for (const item of pending) {
         try {
           await this._saveAttrValue(this._ui.selectedDocId, item.key, item.value);
+          this._noteAttrInCache(this._ui.selectedDocId, item.key, item.value);
           this._log(`先把刚改的 ${item.key.replace(/^custom-/, "")} 写进了文档属性`,"ok");
         } catch (e) {
           this._log(`属性 ${item.key.replace(/^custom-/, "")} 没写进去 —— ${errText(e)}`,"warn");
@@ -4438,6 +5188,40 @@
         };
         document.addEventListener("click", this._selOutside);
       }
+    }
+
+    /* 这篇文档「上次发布时确认过的」落点:保存位置 + 文件名。
+       重新发布必须回到这里,而不是按文档树路径重新推一遍 —— 文档挪了文件夹、
+       改了标题,或者当初手动挑了仓库里的某个子目录,都不该把更新写去另一个文件。
+       新记录直接存了 dir / fileName;老记录只有 file(相对博客根目录),
+       就从那串路径里把「文章目录」前缀和末尾的 .md 去掉反推出来。 */
+    _hexoSavedLocation(docId) {
+      const rec = docId && this.data.hexoMappings && this.data.hexoMappings[docId];
+      if (!rec) return null;
+      /* 空字符串也是合法值(文章就放在文章目录根下),所以按「有没有这个字段」判断 */
+      if (rec.dir !== undefined && rec.fileName !== undefined) {
+        return { dir: String(rec.dir || ""), fileName: String(rec.fileName || "") };
+      }
+      const rel = String(rec.file || "").trim().replace(/\\/g, "/").replace(/^\/+/, "");
+      if (!/\.md$/i.test(rel)) return null;
+      const segs = rel.split("/").filter(Boolean);
+      const fileName = (segs.pop() || "").replace(/\.md$/i, "");
+      if (!fileName) return null;
+      const posts = String(this.data.hexoSubdir || "").trim().replace(/\\/g, "/")
+        .replace(/^\/+|\/+$/g, "").split("/").filter(Boolean);
+      let from = 0;
+      if (posts.length && posts.every((s, i) => segs[i] === s)) {
+        from = posts.length;
+      } else {
+        /* 后来改过「文章目录」:前缀对不上时按目录名切一刀,
+           别把旧的文章目录当成保存位置原样带回来 */
+        const tail = posts.length ? posts[posts.length - 1] : "_posts";
+        let cut = -1;
+        segs.forEach((s, i) => { if (s === tail) cut = i; });
+        if (cut < 0) segs.forEach((s, i) => { if (s === "_posts") cut = i; });
+        if (cut >= 0) from = cut + 1;
+      }
+      return { dir: segs.slice(from).join("/"), fileName: fileName };
     }
 
     /* Hexo 表单当前会写到哪个文件:预览与实际落盘共用这一份计算。
@@ -5122,7 +5906,8 @@
       if (cnt) cnt.textContent = list.length ? `${list.length} 篇` : "";
       if (!list.length) {
         this._ui.pendingPage = 1;
-        box.innerHTML = `<tr><td colspan="4">${lgEmpty("iconInbox", `没有等着发到${platform === "hexo" ? " Hexo" : "博客园"}的文档`)}</td></tr>`;
+        /* 平台页不能加文档,空态就把路指回清单 —— 别让人对着空表找按钮 */
+        box.innerHTML = `<tr><td colspan="4">${lgEmpty("iconInbox", `没有等着发到${platform === "hexo" ? " Hexo " : "博客园"}的文档 · 到「发布清单」添加并勾上这个平台`)}</td></tr>`;
         if (pager) pager.innerHTML = "";
         return;
       }
@@ -5134,10 +5919,16 @@
     }
 
     /* 添加文档:弹窗里搜思源文档,多选后加进清单。
-       顺手可以指定「发到哪个平台」—— 不指定的话两个平台视图都会列出来 */
+       顺手可以指定「发到哪个平台」—— 不指定的话两个平台视图都会列出来。
+       「发到」会记住上次选的那一项(存在 data.lastPickTarget),下次打开直接落在那儿,
+       一批文档都发同一个平台时不用每次再点一下。
+       preset 是外部显式指定平台时才传的,优先级高于记忆;目前没有地方传它。 */
     _openAddDocsModal(preset) {
       this._ui.pickerSel = new Set();
-      this._ui.pickTarget = preset === "cnblogs" || preset === "hexo" ? preset : "";
+      /* 只认这两个平台:存储里的值万一被改坏,也不能落个「三个都没选中」 */
+      const remembered = this.data.lastPickTarget === "cnblogs" || this.data.lastPickTarget === "hexo"
+        ? this.data.lastPickTarget : "";
+      this._ui.pickTarget = preset === "cnblogs" || preset === "hexo" ? preset : remembered;
       this._ui.docSearch = "";
       this._ui.docResults = [];
       const targets = [["", "先不指定"], ["cnblogs", "博客园"], ["hexo", "Hexo"]];
@@ -5150,7 +5941,7 @@
           </div>
           <div class="LightgardenPickList" data-role="pick-list"></div>
           <div class="LightgardenPickTarget">
-            <span class="LightgardenPickTarget__label" title="选平台的话这篇会直接进那个平台的待发布;选「先不指定」就先放清单里,之后点清单里的芯片再分配">发到</span>
+            <span class="LightgardenPickTarget__label" title="选平台的话这篇会直接进那个平台的待发布;选「先不指定」就先放清单里,之后点清单里的芯片再分配。下次打开会默认落在上次选的那一项">发到</span>
             <div class="LightgardenSeg" data-role="pick-target">
               ${targets.map(([v, t]) => `
                 <label class="LightgardenSeg__item${this._ui.pickTarget === v ? " LightgardenSeg__item--on" : ""}">
@@ -5167,7 +5958,7 @@
                    <button type="button" class="LightgardenBtn LightgardenBtn--ghost LightgardenBtn--small" data-role="modal-close">取消</button>
                    <button type="button" class="LightgardenBtn LightgardenBtn--primary LightgardenBtn--small" data-role="modal-ok">添加</button>`,
         wide: true,
-        onMount: (mask) => {
+        onMount: (mask, close) => {
           const input = mask.querySelector('[data-role="pick-search"]');
           let timer = null;
           input.addEventListener("input", () => {
@@ -5176,7 +5967,16 @@
             timer = setTimeout(() => this._searchDocs(), 300);
           });
           mask.addEventListener("click", (e) => {
-            const row = e.target.closest("[data-pick-id]");
+            const t = e.target && e.target.closest ? e.target : (e.target && e.target.parentElement);
+            /* 「已在清单」那行的定位按钮:打开文档并收起弹窗,不参与勾选。
+               遮罩是盖在思源界面上的,不收掉的话刚打开的文档根本看不见 */
+            const loc = t && t.closest("[data-locate]");
+            if (loc) {
+              openDoc(this.app, loc.getAttribute("data-locate"));
+              if (typeof close === "function") close();
+              return;
+            }
+            const row = t && t.closest("[data-pick-id]");
             if (!row || row.dataset.already === "1") return;
             const id = row.dataset.pickId;
             const set = this._ui.pickerSel;
@@ -5189,18 +5989,36 @@
             const cnt = mask.querySelector('[data-role="pick-count"]');
             if (cnt) cnt.textContent = set.size ? `已选 ${set.size} 篇` : "";
           });
-          mask.querySelectorAll('[data-role="pick-target"] .LightgardenSeg__item').forEach((label) => {
-            label.addEventListener("click", () => {
-              mask.querySelectorAll('[data-role="pick-target"] .LightgardenSeg__item').forEach((x) => x.classList.remove("LightgardenSeg__item--on"));
-              label.classList.add("LightgardenSeg__item--on");
-              const inp = label.querySelector("input");
-              this._ui.pickTarget = inp ? inp.value : "";
-            });
-          });
+          /* 点选、键盘改 radio 都走这一处:顺手把「上次选的」记下来,
+             下次打开添加弹窗就默认落在这一项 */
+          const targetBox = mask.querySelector('[data-role="pick-target"]');
+          const syncPickTarget = (e) => {
+            const t = e.target && e.target.closest ? e.target : (e.target && e.target.parentElement);
+            const label = t && t.closest(".LightgardenSeg__item");
+            if (!label || !targetBox.contains(label)) return;
+            targetBox.querySelectorAll(".LightgardenSeg__item").forEach((x) =>
+              x.classList.remove("LightgardenSeg__item--on"));
+            label.classList.add("LightgardenSeg__item--on");
+            const inp = label.querySelector("input");
+            /* 显式同步一下 radio 本身:点的是 label 文字时,个别内核不会自动勾上 */
+            if (inp) inp.checked = true;
+            const v = inp ? inp.value : "";
+            this._ui.pickTarget = v;
+            this.data.lastPickTarget = v === "cnblogs" || v === "hexo" ? v : "";
+            this.saveDataSoon();
+          };
+          if (targetBox) {
+            targetBox.addEventListener("click", syncPickTarget);
+            targetBox.addEventListener("change", syncPickTarget);
+          }
           this._searchDocs();
         },
         onConfirm: () => {
-          const n = this._addToQueue([...(this._ui.pickerSel || [])], this._ui.pickTarget);
+          const picked = this._ui.pickTarget;
+          /* 确认添加时再同步一次:外部 preset 指定平台、用户没碰过选择器时也记得住 */
+          this.data.lastPickTarget = picked === "cnblogs" || picked === "hexo" ? picked : "";
+          this.saveDataSoon();
+          const n = this._addToQueue([...(this._ui.pickerSel || [])], picked);
           showMessage(n ? `${NAME}:已把 ${n} 篇加入发布清单` : `${NAME}:没有新增文档`);
         },
         onClose: () => { this._ui.pickerSel = null; },
@@ -5235,32 +6053,63 @@
             <span class="LightgardenPickRow__box">${lgIcon(on ? "iconCheck" : "iconAdd")}</span>
             <span class="LightgardenPickRow__title">${escHtml(r.content || "无标题文档")}</span>
             <span class="LightgardenPickRow__meta">${already ? "已在清单" : escHtml(fmtIso(r.updated))}</span>
+            ${already ? `<button type="button" class="LightgardenPickRow__locate" data-locate="${escHtml(r.id)}"
+                          title="在思源里打开这篇文档（会关掉窗口，已勾选的不保留）">${lgIcon("iconFile")}<span>定位</span></button>` : ""}
           </div>`;
       }).join("");
     }
 
-    /* 选中(或快捷填入)文档后:拉标题 / #标签# / 所在路径 / 笔记属性,预填表单 */
+    /* 选中(或快捷填入)文档后:拉标题 / #标签# / 所在路径 / 笔记属性,预填表单。
+       四条各自兜错,谁失败都不连累其它三条 ——
+       以前是 Promise.all + 一个大 try:标题那次 SQL 打个喷嚏,笔记属性就一起白读,
+       卡片上只剩设置里的常驻属性,看着就像「我发布时加的属性全丢了」。 */
     async _loadDocIntoForm(docId) {
       const form = this._ui.form;
-      this._ui.docAttrs = null;
-      this._ui.docAttrsId = "";
-      try {
-        const [title, tags, hPath, attrs] = await Promise.all([
-          docTitle(docId), docTagList(docId), docHPath(docId), docPublishAttrs(docId),
-        ]);
-        if (title) form.title = title;
-        form.docTags = tags;
-        form.docPath = hPath;
-        this._ui.docAttrs = this._withLocalExtras(attrs, docId);
-        this._ui.docAttrsId = docId;
-        if (this.data.autoTags && !form.tagsDirty && tags.length) {
-          form.tags = tags.slice();
-        }
-      } catch (e) { /* 预填失败不打断流程 */ }
-      /* 换了文档,Hexo 那几个默认值(保存位置 / 文件名)整体重算一遍 */
-      this._applyHexoDefaults(true);
+      /* 换了一篇才清缓存。同一篇重开(比如点「重新发布」)时先留着旧的那份:
+         万一下面读不到,手上还有东西能显示,总比整张卡空成「只有默认」强 */
+      if (this._ui.docAttrsId !== docId) {
+        this._ui.docAttrs = null;
+        this._ui.docAttrsId = "";
+      }
+      const [title, tags, hPath, attrs] = await Promise.all([
+        docTitle(docId).catch(() => ""),
+        docTagList(docId).catch(() => []),
+        docHPath(docId).catch(() => ""),
+        loadDocAttrsSafe(docId).catch(() => null),
+      ]);
+      if (title) form.title = title;
+      form.docTags = tags || [];
+      form.docPath = hPath || "";
+      this._applyDocAttrs(docId, attrs);
+      if (this.data.autoTags && !form.tagsDirty && (tags || []).length) {
+        form.tags = tags.slice();
+      }
+      /* 换文档 / 重新打开发布弹窗时,Hexo 的落点整体重算一遍:
+         发过的回到上次确认的位置,没发过的才按文档树推导。
+         传 docId 而不是读 _ui.selectedDocId —— 上面 await 期间选中项可能已经换过 */
+      this._applyHexoDefaults(true, docId);
       /* 搜索结果与关键词都保留:重绘后选中的那条仍然留在列表里并高亮,
          用户才看得到「选中了」。清空它们会让列表突然变空,像是操作失败。 */
+    }
+
+    /* 把读到的那份属性装进 _ui.docAttrs —— 读失败时的处理全在这里:
+       · 读到了(ok):直接用新的;
+       · 没读到,但手上还有同一篇的旧值:留着旧的,只打一个「可能不是最新」的标;
+       · 没读到、手上也没有:给一份空骨架,同样打标,卡片上会出一条「重读」。 */
+    _applyDocAttrs(docId, attrs) {
+      const ok = !!(attrs && attrs.ok);
+      if (ok) {
+        this._ui.docAttrs = this._withLocalExtras(attrs, docId);
+        this._ui.docAttrsId = docId;
+        this._ui.docAttrsStale = false;
+        return this._ui.docAttrs;
+      }
+      this._ui.docAttrsStale = true;
+      if (!this._ui.docAttrs || this._ui.docAttrsId !== docId) {
+        this._ui.docAttrs = this._withLocalExtras(attrs || {}, docId);
+        this._ui.docAttrsId = docId;
+      }
+      return this._ui.docAttrs;
     }
 
     /* 取当前文档的笔记属性(缓存一份;force=true 时强制重读 —— 发布前用,
@@ -5269,10 +6118,8 @@
       const id = docId || this._ui.selectedDocId;
       if (!id) return null;
       if (!force && this._ui.docAttrs && this._ui.docAttrsId === id) return this._ui.docAttrs;
-      const attrs = await docPublishAttrs(id);
-      this._ui.docAttrs = this._withLocalExtras(attrs, id);
-      this._ui.docAttrsId = id;
-      return attrs;
+      const attrs = await loadDocAttrsSafe(id).catch(() => null);
+      return this._applyDocAttrs(id, attrs);
     }
 
     /* —— 插件侧的自定义属性 ——
@@ -5323,17 +6170,66 @@
       return saveDocAttr(docId, `custom-${name}`, value);
     }
 
+    /* 写完一条属性,顺手把它同步进手上那份缓存。
+       为什么不等重读:重读要靠内核,内核偶尔读不回来 —— 那时候卡片会从新值
+       退回旧值,用户第一反应就是「我刚填的又没了」。
+       缓存先按「我刚写进去的就是对的」更新,重读成不成功都不影响这一眼的显示。 */
+    _noteAttrInCache(docId, key, value) {
+      const id = String(docId || this._ui.selectedDocId || "");
+      const a = this._ui.docAttrs;
+      if (!a || !id || this._ui.docAttrsId !== id) return;
+      const name = String(key || "").trim().replace(/^custom-/, "");
+      if (!name) return;
+      const v = String(value == null ? "" : value).trim();
+      const low = name.toLowerCase();
+      /* 插件侧保管的那些(localExtras):真值在 data.docExtras 里,直接照它刷一遍 */
+      if (needLocalAttr(name)) {
+        a.localExtras = this._docExtras(id).slice();
+        return;
+      }
+      /* 标准字段:落到对应槽位,空值就是清空 */
+      const slot = { date: "date", author: "author", tags: "tags", categories: "categories", cover: "cover" }[low];
+      if (slot) {
+        a[slot] = v;
+        a.from = a.from || {};
+        a.from[slot] = v ? "attr" : "";
+        return;
+      }
+      /* 其余自定义属性:在 extras 里增 / 改 / 删。
+         title 不在 extras 里(它来自文档标题,由表单值负责),碰它没意义 */
+      const list = Array.isArray(a.extras) ? a.extras : (a.extras = []);
+      const at = list.findIndex((x) => String(x && x.key).toLowerCase() === low);
+      if (!v) {
+        if (at >= 0) list.splice(at, 1);
+      } else if (at >= 0) {
+        list[at].value = v;
+      } else {
+        list.push({ key: name, value: v });
+        list.sort((x, y) => String(x.key).localeCompare(String(y.key)));
+      }
+    }
+
     /* Hexo 表单的默认值。
        分类 / 标签 / 封面 / 作者这些都改由「笔记属性」提供,这里只管
-       保存位置与文件名 —— 换文档时整体重算,切平台时只补空的 */
-    _applyHexoDefaults(force) {
+       保存位置与文件名 —— 换文档时整体重算,切平台时只补空的。
+       已经发过的文档是例外:落点一律回到上次确认的值,**不能**再用文档树
+       路径重算,否则「重新发布」会指向另一个目录 / 另一个文件。 */
+    _applyHexoDefaults(force, docId) {
       const form = this._ui.form = this._ui.form || {};
-      const folder = this.data.hexoKeepFolder ? hexoFolderFromHPath(form.docPath) : "";
+      /* 有发布记录就一律以记录为准:整体重算(打开 / 重新打开发布弹窗)时直接覆盖,
+         切平台时只补空 —— 用户刚在弹窗里手改过的位置要留着。
+         注意「保存位置 = 空」也是确认过的值(文章就放在文章目录根下),
+         所以连补空都不能退回文档树推导 */
+      const saved = this._hexoSavedLocation(docId || this._ui.selectedDocId);
+      const folder = saved
+        ? saved.dir
+        : (this.data.hexoKeepFolder ? hexoFolderFromHPath(form.docPath) : "");
+      const fileName = saved ? saved.fileName : String(form.title || "").trim();
       const fill = (key, value) => {
         if (force || form[key] === undefined || String(form[key]).trim() === "") form[key] = value;
       };
       fill("hexoDir", folder);
-      fill("hexoFileName", String(form.title || "").trim());
+      fill("hexoFileName", fileName);
       if (force || form.hexoDeploy === undefined) {
         form.hexoDeploy = this.data.hexoAutoDeploy !== false;
       }
@@ -6041,6 +6937,17 @@
 
         /* 2. 图片:传图床(PicGo)/ 复制进仓库 / 传博客园图床 / 原样保留 */
         let md = content;
+
+        /* 2.0 块级背景色:赶在图片换链接之前做 —— 它靠「这一块的原文」定位,
+           链接一旦换成图床地址,就和 kramdown 里的原文对不上了 */
+        const styleMode = this.data.hexoStyleMode;
+        if (styleMode === "hex" || styleMode === "class") {
+          const r = await wrapStyledBlocks(docId, md, styleMode, (msg, cls) => this._log(msg, cls));
+          md = r.md;
+          if (r.wrapped) this._log(`块级背景:${r.wrapped} 段已包上背景`, "ok");
+          if (r.skipped) this._log(`块级背景:有 ${r.skipped} 段没能在正文里定位,已跳过`, "warn");
+        }
+
         const mode = this.data.hexoImageMode;
         if (mode === "picgo") {
           this._log("把正文里的本地图片交给 PicGo 上传到图床");
@@ -6080,14 +6987,36 @@
           this._log("已按设置保留图片原始链接", "warn");
         }
 
+        /* 2.5 文字样式:思源的字体颜色 / 背景色是主题变量,博客上没定义就等于没写 */
+        if (styleMode === "hex" || styleMode === "class") {
+          const r = convertSiyuanStyles(md, styleMode);
+          md = r.md;
+          if (r.hexed) {
+            this._log(`文字样式:${r.hexed} 处颜色已按当前主题烘焙成具体色值`, "ok");
+          } else if (r.classed) {
+            this._log(`文字样式:${r.classed} 处颜色已换成类名(sy-c-N / sy-bg-N)`, "ok");
+          } else if (!r.unresolved) {
+            this._log("没有发现需要转换的文字颜色");
+          }
+          if (r.unresolved) {
+            this._log(`有 ${r.unresolved} 处颜色在思源当前主题里取不到色值,已保留原样 —— 换一套主题再发一次,或者在博客 CSS 里定义对应的 --b3-font-colorN 变量`, "warn");
+          }
+        }
+
         /* 3. front-matter:以文档「笔记属性」为准。
            弹窗里刚改、还没提交的先提交,再强制重读一遍 —— 用户很可能刚改完就点发布,
            拿缓存的旧值会把好不容易填好的分类 / 封面丢掉 */
         await this._flushMetaEdits();
         await this._ensureDocAttrs(docId, true);
+        if (this._ui.docAttrsStale) {
+          this._log("笔记属性这次没从内核读到 —— 用的是上一次读到的值,front-matter 可能不是最新。想稳妥就先点「重读」再发", "warn");
+        }
         const meta = this._hexoMeta();
         if (meta.author.from === "设置默认" && meta.author.v) {
           this._log("文档属性里没写 author,这一项用了插件设置里的作者 —— 想逐篇指定就在「笔记属性」里加一个 author", "warn");
+        }
+        if (meta.date.from === "首次发布") {
+          this._log(`date 沿用这篇文章首次发布的时间 ${meta.date.v}(它不是更新时间;要改就在「笔记属性」里直接改 date)`);
         }
         if (meta.fixedWritten.length) {
           this._log(`常驻属性 ${meta.fixedWritten.length} 条会一并写进 front-matter:${meta.fixedWritten.map((x) => `${x.key}: ${x.value}`).join(" / ")}`);
@@ -6131,10 +7060,17 @@
         writeTextFileSync(info.abs, fileBody);
         this._log(`${existed ? "已覆盖" : "已写入"} ${info.rel}(${fileBody.length} 字符)`, "ok");
 
-        /* 5. 记录关联 —— 「本地关联」里靠它把这篇文档和仓库里的文件对起来 */
+        /* 5. 记录关联 —— 「本地关联」里靠它把这篇文档和仓库里的文件对起来。
+           date 一并记下:Front-matter 的 date 是「创建时间」,再发布要原样沿用,
+           不能每次都改成今天(_firstPublishDate 就是靠这一条) */
         const record = {
           file: info.rel,
+          /* 把这次用户确认的落点单独记下来:重新发布时表单照它回填,
+             不用再从 file 反推,也不会被文档树推导的位置顶掉 */
+          dir: info.dir,
+          fileName: info.name,
           title: meta.title.v || title,
+          date: meta.date.v,
           cats: splitList(meta.categories.v),
           tags: splitList(meta.tags.v),
           updatedAt: Date.now(),
@@ -6528,8 +7464,12 @@
       if (it.type === "toggle") return { value: !!this.data[it.key], count: 0, suffix: "" };
       if (it.type === "num") return { value: this._listPageSize(), count: 0, suffix: "" };
       if (it.type === "clear") {
-        const n = Object.keys(this._clearSource(it.key)).length;
-        return { value: n, count: n, suffix: `(${n} ${it.unit || ""})` };
+        const src = this._clearSource(it.key);
+        const n = Object.keys(src).length;
+        /* 图床缓存额外标一下体积 —— 一张图一条「路径 → 地址」,
+           看到数字才知道攒到多大了、什么时候值得清 */
+        const size = it.size && n ? ` · ${fmtBytes(utf8Bytes(JSON.stringify(src)))}` : "";
+        return { value: n, count: n, suffix: `(${n} ${it.unit || ""}${size})` };
       }
       /* 只读状态项(令牌那行)不把值拿出来 —— 那是令牌,任何情况下都不该进 DOM */
       if (it.type === "status") return { value: "", count: 0, suffix: "" };
@@ -6544,6 +7484,7 @@
     /* 「清空」类设置项对应的数据表 */
     _clearSource(key) {
       if (key === "assetCache") return this.data.assetCache || {};
+      if (key === "picgoCache") return this.data.picgoCache || {};
       if (key === "hexoMappings") return this.data.hexoMappings || {};
       return this.data.mappings || {};
     }
@@ -6770,6 +7711,20 @@
               this.data.assetCache = {};
               this._flushSave();
               showMessage(`${NAME}:已清空图片缓存,下次发布会重新上传图片`);
+              this._paintSetMain();
+            });
+        });
+      }
+      const picgoBtn = box.querySelector('[data-role="s-clear-picgo"]');
+      if (picgoBtn) {
+        picgoBtn.addEventListener("click", () => {
+          confirm(`${NAME} · 清空 PicGo 图床缓存`,
+            "下一次发布到 Hexo 时,文档里的本地图片会重新交给 PicGo 传一遍,新图床里因此多出重复图片。" +
+            "已经发布出去的文章里的图片链接不受影响。确定清空吗?",
+            () => {
+              this.data.picgoCache = {};
+              this._flushSave();
+              showMessage(`${NAME}:已清空 PicGo 图床缓存,下次发布会重新上传图片`);
               this._paintSetMain();
             });
         });
