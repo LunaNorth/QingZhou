@@ -4090,3 +4090,1062 @@
 .LightgardenMeta__restore:hover {
   text-decoration: underline;
 }
+
+/* ============================================================
+ * 博客数据（source/_data 的 yaml）—— 左侧导航第 4 个视图
+ *
+ * 复用 .LightgardenTab 上的设计变量与 .LightgardenInput / __Seg / __Switch
+ * 那几套控件，这里只补这一页自己的骨架：顶栏 + 卡片网格。
+ * 悬停只改颜色 / 边框，不位移不缩放。
+ * ============================================================ */
+
+/* 这一页要「输入区钉住、只有列表滚」：
+   外壳不滚（:has 命中本视图），高度撑满，滚动条交给列表并把它藏起来 */
+.LightgardenMain:has(.LightgardenYml) {
+  padding: 20px 30px 16px;
+  overflow: hidden;
+}
+
+.LightgardenYml {
+  height: 100%;
+  min-height: 0;
+  gap: 12px;
+}
+
+.LightgardenYml__form {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: none;
+}
+
+.LightgardenYml__form::-webkit-scrollbar {
+  display: none;
+}
+
+.LightgardenYml__state {
+  font-size: 12px;
+  opacity: 0.55;
+  white-space: nowrap;
+  margin-right: 2px;
+}
+
+.LightgardenYml__state--dirty {
+  color: var(--b3-theme-primary);
+  opacity: 1;
+}
+
+/* ---------- 部署日志 ---------- */
+
+.LightgardenYml__logBox {
+  padding: 12px 14px;
+  border: 1px solid var(--Lightgarden-card-border);
+  border-radius: var(--Lightgarden-radius);
+  background: var(--Lightgarden-inset-bg);
+}
+
+.LightgardenYml__logTitle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+  opacity: 0.65;
+}
+
+.LightgardenYml__log {
+  min-height: 120px;
+  max-height: 340px;
+  overflow: auto;
+  font-family: Consolas, monospace;
+  font-size: 11.5px;
+  line-height: 1.65;
+}
+
+.LightgardenYml__logLine {
+  white-space: pre-wrap;
+  word-break: break-all;
+  opacity: 0.8;
+}
+
+.LightgardenYml__logLine--ok {
+  color: var(--Lightgarden-c1);
+  opacity: 1;
+}
+
+.LightgardenYml__logLine--err {
+  color: var(--b3-theme-error, #e25563);
+  opacity: 1;
+}
+
+.LightgardenYml__logLine--warn {
+  color: var(--Lightgarden-c4);
+  opacity: 1;
+}
+
+/* ---------- 卡片网格 ---------- */
+
+.LightgardenYml__form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* 平铺：一条一行，从上往下顺排 */
+.LightgardenYml__list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.LightgardenYml__card {
+  padding: 14px 16px 16px;
+  border: 1px solid var(--Lightgarden-card-border);
+  border-radius: var(--Lightgarden-radius);
+  background: var(--Lightgarden-card-bg);
+}
+
+.LightgardenYml__cardHead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.LightgardenYml__cardText {
+  min-width: 0;
+}
+
+.LightgardenYml__cardTitle {
+  font-size: calc(var(--b3-font-size) + 1px);
+  font-weight: 600;
+  color: var(--b3-theme-on-background);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.LightgardenYml__cardSub {
+  margin-top: 3px;
+  font-size: 11.5px;
+  opacity: 0.55;
+}
+
+.LightgardenYml__icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--b3-theme-on-surface);
+  opacity: 0.45;
+  cursor: pointer;
+  transition: color 0.15s ease, opacity 0.15s ease, background 0.15s ease;
+}
+
+.LightgardenYml__icon:hover {
+  opacity: 1;
+  color: var(--b3-theme-error, #e25563);
+  background: color-mix(in srgb, var(--b3-theme-error, #e25563) 12%, transparent);
+}
+
+/* ---------- 字段 ---------- */
+
+.LightgardenYml__grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px 12px;
+  align-items: start;
+}
+
+/* 全局设置那张宽卡片：三列铺开，开关不独占整行 ——
+   否则「每页条数」右边空一大块，卡片会高得没道理 */
+.LightgardenYml__grid--auto {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.LightgardenYml__grid--auto .LightgardenYml__field--bool {
+  grid-column: span 1;
+}
+
+.LightgardenYml__form {
+  container-type: inline-size;
+}
+
+@container (max-width: 780px) {
+  .LightgardenYml__grid--auto {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container (max-width: 470px) {
+  .LightgardenYml__grid--auto {
+    grid-template-columns: 1fr;
+  }
+}
+
+.LightgardenYml__field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.LightgardenYml__field--wide {
+  grid-column: 1 / -1;
+}
+
+.LightgardenYml__field--bool {
+  grid-column: 1 / -1;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.LightgardenYml__label {
+  font-size: 11.5px;
+  letter-spacing: 0.2px;
+  color: var(--b3-theme-on-surface);
+  opacity: 0.7;
+}
+
+.LightgardenYml__label i {
+  font-style: normal;
+  margin-left: 4px;
+  opacity: 0.6;
+}
+
+.LightgardenYml__ro {
+  font-size: 12px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  opacity: 0.7;
+}
+
+/* ---------- 嵌套列表 ---------- */
+
+.LightgardenYml__card > .LightgardenYml__sub:first-child {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: none;
+}
+
+.LightgardenYml__sub {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px dashed color-mix(in srgb, var(--b3-border-color) 80%, transparent);
+}
+
+.LightgardenYml__subHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 9px;
+}
+
+.LightgardenYml__subName {
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+  opacity: 0.75;
+}
+
+.LightgardenYml__subName b {
+  margin-left: 6px;
+  font-weight: 500;
+  opacity: 0.55;
+}
+
+.LightgardenYml__subHint {
+  font-size: 11.5px;
+  line-height: 1.7;
+  opacity: 0.5;
+}
+
+.LightgardenYml__miniBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px 10px;
+  border: 1px solid var(--b3-border-color);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--b3-theme-on-surface);
+  font-size: 11.5px;
+  font-family: inherit;
+  cursor: pointer;
+  transition: color 0.15s ease, border-color 0.15s ease;
+}
+
+.LightgardenYml__miniBtn:hover {
+  color: var(--b3-theme-primary);
+  border-color: var(--b3-theme-primary);
+}
+
+.LightgardenYml__miniBtn svg {
+  width: 11px;
+  height: 11px;
+}
+
+.LightgardenYml__minis {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr));
+  gap: 8px;
+  align-items: start;
+}
+
+.LightgardenYml__mini {
+  padding: 10px 12px;
+  border: 1px solid var(--Lightgarden-card-border);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--b3-theme-background) 55%, transparent);
+}
+
+.LightgardenYml__miniHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.LightgardenYml__miniTitle {
+  font-size: 12.5px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.LightgardenYml__miniSub {
+  font-size: 11px;
+  opacity: 0.5;
+  white-space: nowrap;
+}
+
+.LightgardenYml__miniHead .LightgardenYml__icon {
+  margin-left: auto;
+}
+
+.LightgardenYml__scalarRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.LightgardenYml__scalarRow .LightgardenInput {
+  flex: 1;
+  min-width: 0;
+}
+
+.LightgardenYml__addBox {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  width: 100%;
+  padding: 11px;
+  border: 1px dashed var(--Lightgarden-card-border);
+  border-radius: var(--Lightgarden-radius);
+  background: transparent;
+  color: var(--b3-theme-on-surface);
+  font-size: 12.5px;
+  font-family: inherit;
+  opacity: 0.7;
+  cursor: pointer;
+  transition: opacity 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.LightgardenYml__addBox:hover {
+  opacity: 1;
+  color: var(--b3-theme-primary);
+  border-color: var(--b3-theme-primary);
+}
+/* ============================================================
+ * 碎碎念：平铺列表 + 顶部输入区
+ * 版式照博客 /lumina/ 那一页 —— 一条一张平铺卡，日期小字在上、正文在下、
+ * 图片铺成缩略图；操作收进右上角「···」的思源原生菜单。
+ * ============================================================ */
+
+.LightgardenYml__notes {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.LightgardenYml__notesHead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+  color: var(--b3-theme-on-surface);
+  opacity: 0.7;
+}
+
+.LightgardenYml__notesHead b {
+  font-weight: 500;
+  opacity: 0.6;
+}
+
+/* 平铺：一条一行，不排版成网格/瀑布流 */
+.LightgardenYml__list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.LightgardenYml__note {
+  padding: 13px 16px 14px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--b3-theme-surface) 55%, transparent);
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.LightgardenYml__note:hover {
+  background: color-mix(in srgb, var(--b3-theme-surface) 85%, transparent);
+}
+
+.LightgardenYml__note--editing {
+  background: var(--Lightgarden-card-bg);
+  border-color: color-mix(in srgb, var(--b3-theme-primary) 45%, transparent);
+}
+
+.LightgardenYml__noteHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 20px;
+  margin-bottom: 2px;
+}
+
+.LightgardenYml__noteDate {
+  font-size: 12px;
+  color: var(--b3-theme-on-surface);
+  opacity: 0.8;
+  white-space: nowrap;
+}
+
+.LightgardenYml__noteLoc {
+  font-size: 12px;
+  color: var(--b3-theme-on-surface-light, var(--b3-theme-on-surface));
+  opacity: 0.7;
+  white-space: nowrap;
+}
+
+.LightgardenYml__pin {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  color: var(--b3-theme-primary);
+  background: color-mix(in srgb, var(--b3-theme-primary) 14%, transparent);
+}
+
+.LightgardenYml__noteDraft {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  color: var(--b3-theme-primary);
+  background: color-mix(in srgb, var(--b3-theme-primary) 10%, transparent);
+}
+
+.LightgardenYml__noteMenu {
+  margin-left: auto;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--b3-theme-on-surface);
+  opacity: 0.45;
+  cursor: pointer;
+  transition: opacity 0.15s ease, background 0.15s ease;
+}
+
+.LightgardenYml__dots {
+  display: block;
+  font-size: 17px;
+  line-height: 1;
+  letter-spacing: 0.5px;
+  margin-top: -2px;
+}
+
+.LightgardenYml__noteMenu:hover {
+  opacity: 1;
+  background: var(--b3-list-hover, color-mix(in srgb, var(--b3-border-color) 30%, transparent));
+}
+
+.LightgardenYml__doneBtn {
+  margin-left: auto;
+  flex: none;
+  padding: 3px 11px;
+  border: 1px solid var(--b3-theme-primary);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--b3-theme-primary);
+  font-size: 11.5px;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.LightgardenYml__doneBtn:hover {
+  background: color-mix(in srgb, var(--b3-theme-primary) 10%, transparent);
+}
+
+.LightgardenYml__noteText {
+  font-size: var(--b3-font-size-editor, 15px);
+  line-height: 2;
+  color: var(--b3-theme-on-background);
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.LightgardenYml__noteTags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.LightgardenYml__tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 7px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  color: var(--b3-theme-primary);
+  background: color-mix(in srgb, var(--b3-theme-primary) 10%, transparent);
+}
+
+/* ---------- 图片缩略图 ---------- */
+
+.LightgardenYml__thumbs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.LightgardenYml__thumb {
+  position: relative;
+  display: block;
+  flex: none;
+  width: 104px;
+  height: 104px;
+  overflow: hidden;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--b3-border-color) 20%, transparent);
+  transition: opacity 0.15s ease;
+}
+
+.LightgardenYml__thumb:hover {
+  opacity: 0.88;
+}
+
+.LightgardenYml__thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* 加载失败：不显示破图，换成一块说明 */
+.LightgardenYml__thumb--bad img {
+  visibility: hidden;
+}
+
+.LightgardenYml__thumb--bad::after {
+  content: "图片加载失败";
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+  font-size: 10.5px;
+  line-height: 1.4;
+  text-align: center;
+  color: var(--b3-theme-on-surface);
+  background: color-mix(in srgb, var(--b3-border-color) 18%, transparent);
+}
+
+.LightgardenYml__thumb--sm {
+  width: 58px;
+  height: 58px;
+  border-radius: 7px;
+}
+
+/* ---------- 输入区 ---------- */
+
+.LightgardenYml__composer {
+  padding: 16px 18px 12px;
+  border: 1px solid var(--b3-border-color);
+  border-radius: 12px;
+  background: var(--b3-theme-background);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.LightgardenYml__composer:focus-within {
+  border-color: var(--b3-theme-primary);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--b3-theme-primary) 12%, transparent);
+}
+
+.LightgardenYml__composeText {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 76px;
+  max-height: 320px;
+  padding: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--b3-theme-on-background);
+  font-family: inherit;
+  font-size: var(--b3-font-size-editor, 15px);
+  line-height: 1.9;
+  /* 不给右下角那个拖拽柄（轻语那个输入框也没有），高度交给 field-sizing 自己长 */
+  resize: none;
+  field-sizing: content;
+}
+
+.LightgardenYml__composeText::placeholder {
+  color: var(--b3-theme-on-surface);
+  opacity: 0.5;
+}
+
+.LightgardenYml__composeMedia {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding-top: 8px;
+}
+
+.LightgardenYml__composeMedia:empty {
+  display: none;
+}
+
+.LightgardenYml__mediaItem {
+  position: relative;
+  flex: none;
+}
+
+/* 媒体区末尾那个虚线加号：点它从磁盘选本地图片（照轻语清风视图） */
+.LightgardenYml__mediaAdd {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 58px;
+  height: 58px;
+  padding: 0;
+  border: 1px dashed var(--b3-border-color);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--b3-theme-on-surface);
+  opacity: 0.6;
+  cursor: pointer;
+  transition: color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+}
+
+.LightgardenYml__mediaAdd:hover {
+  opacity: 1;
+  color: var(--b3-theme-primary);
+  border-color: var(--b3-theme-primary);
+}
+
+.LightgardenYml__mediaAdd svg {
+  width: 16px;
+  height: 16px;
+}
+
+.LightgardenYml__mediaX {
+  /* 放进缩略图右上角里，别压到隔壁那张上 */
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 1px solid var(--b3-border-color);
+  border-radius: 50%;
+  background: var(--b3-theme-background);
+  color: var(--b3-theme-on-surface);
+  opacity: 0.6;
+  cursor: pointer;
+  transition: opacity 0.15s ease, color 0.15s ease;
+}
+
+.LightgardenYml__mediaX:hover {
+  opacity: 1;
+  color: var(--b3-theme-error, #e25563);
+}
+
+.LightgardenYml__mediaX svg {
+  width: 9px;
+  height: 9px;
+}
+
+.LightgardenYml__tag--closable {
+  padding-right: 4px;
+}
+
+.LightgardenYml__tag .LightgardenYml__mediaX {
+  position: static;
+  width: 14px;
+  height: 14px;
+  border: none;
+  background: transparent;
+}
+
+.LightgardenYml__composeRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 9px;
+}
+
+.LightgardenYml__composeRow:empty {
+  display: none;
+}
+
+.LightgardenYml__rowGlyph {
+  display: inline-flex;
+  align-items: center;
+  opacity: 0.5;
+}
+
+.LightgardenYml__composeRow .LightgardenInput {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 10px;
+}
+
+/* 工具条照轻语「清风视图」：一排裸图标（无边框无文字），右端一个方角发送钮 */
+.LightgardenYml__composeBar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin-top: 6px;
+}
+
+/* 工具行左边一排：标签 / 图片 / 刷新（都是同一种裸图标）+ 状态字 */
+.LightgardenYml__composeBar .LightgardenYml__state {
+  margin-left: 6px;
+}
+
+.LightgardenYml__composeBar .LightgardenYml__send + .LightgardenYml__send {
+  margin-left: 8px;
+}
+
+.LightgardenYml__composeBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--b3-theme-on-surface);
+  opacity: 0.7;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, opacity 0.15s ease;
+}
+
+.LightgardenYml__composeBtn:hover {
+  background: var(--b3-list-hover, color-mix(in srgb, var(--b3-border-color) 35%, transparent));
+  color: var(--b3-theme-on-surface);
+  opacity: 1;
+}
+
+.LightgardenYml__composeBtn svg {
+  width: 17px;
+  height: 17px;
+}
+
+.LightgardenYml__composeSpring {
+  flex: 1;
+}
+
+/* 添加：实心主题色 + 纸飞机 + 文字，和「发布到 Hexo」同一套观感 */
+.LightgardenYml__send {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 34px;
+  padding: 0 18px;
+  border: none;
+  border-radius: 9px;
+  background: var(--b3-theme-primary);
+  color: var(--b3-theme-primary-text, #fff);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.3px;
+  cursor: pointer;
+  transition: opacity 0.15s ease;
+}
+
+.LightgardenYml__send:hover {
+  opacity: 0.88;
+}
+
+.LightgardenYml__send svg {
+  width: 15px;
+  height: 15px;
+}
+
+.LightgardenYml__send span {
+  line-height: 1;
+}
+
+/* ---------- 导入面板 / 空态 ---------- */
+
+.LightgardenYml__import {
+  padding: 14px 16px 16px;
+  border: 1px solid var(--Lightgarden-card-border);
+  border-radius: var(--Lightgarden-radius);
+  background: var(--Lightgarden-card-bg);
+}
+
+.LightgardenYml__impHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.LightgardenYml__impRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 6px;
+  padding: 9px 12px;
+  border: 1px solid var(--Lightgarden-card-border);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--b3-theme-background) 55%, transparent);
+}
+
+.LightgardenYml__impMain {
+  flex: 1;
+  min-width: 0;
+}
+
+.LightgardenYml__impName {
+  font-size: 12.5px;
+  font-family: Consolas, monospace;
+}
+
+.LightgardenYml__impMeta {
+  margin-top: 2px;
+  font-size: 11px;
+  opacity: 0.5;
+}
+
+.LightgardenYml__hint {
+  margin: 8px 0;
+  font-size: 12px;
+  line-height: 1.75;
+  opacity: 0.6;
+}
+
+.LightgardenYml__hint code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--Lightgarden-inset-bg);
+  font-family: Consolas, monospace;
+}
+
+.LightgardenYml__err {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.8;
+  color: var(--b3-theme-error, #e25563);
+}
+
+.LightgardenYml__empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 9px;
+  padding: 46px 16px;
+  text-align: center;
+}
+
+.LightgardenYml__emptyTitle {
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.LightgardenYml__empty .LightgardenEmpty__icon {
+  width: 26px;
+  height: 26px;
+  opacity: 0.35;
+}
+
+/* 设置页「说说设置」里的状态字 */
+.LightgardenYml__impState {
+  margin-right: 8px;
+  font-size: 12px;
+  color: var(--b3-theme-on-surface);
+  opacity: 0.7;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.LightgardenYml__impState--on {
+  color: var(--b3-theme-primary);
+  opacity: 1;
+}
+
+/* 发布弹窗底栏：左边状态，右边关闭 */
+.LightgardenYml__logState {
+  margin-right: auto;
+  font-size: 12px;
+  opacity: 0.7;
+}
+
+.LightgardenYml__logState--ok {
+  color: var(--Lightgarden-c1);
+  opacity: 1;
+}
+
+.LightgardenYml__logState--err {
+  color: var(--b3-theme-error, #e25563);
+  opacity: 1;
+}
+
+/* 「修改时间 / 地点 / 标签」那个输入弹窗 */
+.LightgardenYml__prompt {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.LightgardenYml__prompt .LightgardenInput {
+  width: 100%;
+}
+
+/* 「⋯」弹层：自己画的，样式照思源菜单（圆角白卡 + 行 + 分隔线） */
+/* 参数照轻语 .north-breeze-note-menu-dropdown：6px 圆角、5px 上下内边距、
+   行 5px 12px、字号 12.5 —— z-index 要给到 99999，低了会被页面内容压住 */
+.LightgardenYml__menu {
+  position: fixed;
+  z-index: 99999;
+  min-width: 152px;
+  padding: 5px 0;
+  border: 1px solid color-mix(in srgb, var(--b3-border-color) 40%, transparent);
+  border-radius: 6px;
+  background: var(--b3-theme-surface, var(--b3-theme-background));
+  box-shadow: var(--b3-dialog-shadow, 0 10px 28px rgba(0, 0, 0, 0.16));
+}
+
+.LightgardenYml__menuRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  /* button 默认按内容收缩，悬停底色就只盖住字 ——
+     显式给满宽（减掉两侧 4px 内缩），才是整行高亮 */
+  width: calc(100% - 8px);
+  box-sizing: border-box;
+  margin: 0 4px;
+  padding: 5px 12px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--b3-theme-on-background);
+  font-family: inherit;
+  font-size: 12.5px;
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.LightgardenYml__menuRow:hover {
+  background: var(--b3-list-hover, color-mix(in srgb, var(--b3-border-color) 35%, transparent));
+}
+
+.LightgardenYml__menuRow span {
+  white-space: nowrap;
+}
+
+.LightgardenYml__menuRow svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  opacity: 0.8;
+}
+
+.LightgardenYml__menuRow--danger,
+.LightgardenYml__menuRow--danger svg {
+  color: var(--b3-theme-error, #e25563);
+}
+
+.LightgardenYml__menuSep {
+  height: 1px;
+  margin: 4px 8px;
+  background: color-mix(in srgb, var(--b3-border-color) 85%, transparent);
+}
+
+/* 发布弹窗：比常规弹窗宽一档、日志区给足高度 —— 部署输出一行行滚，太窄看不清 */
+.LightgardenYml__logModal {
+  width: min(760px, 100%);
+  max-height: min(88vh, 840px);
+}
+
+.LightgardenYml__logModal .LightgardenModal__body {
+  padding: 16px 18px;
+}
+
+.LightgardenYml__logModal .LightgardenYml__logBox {
+  border: none;
+  background: transparent;
+  padding: 0;
+}
+
+.LightgardenYml__logModal .LightgardenYml__log {
+  min-height: 320px;
+  max-height: 56vh;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--b3-border-color) 55%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--b3-theme-surface) 55%, transparent);
+  font-size: 12px;
+  line-height: 1.75;
+}

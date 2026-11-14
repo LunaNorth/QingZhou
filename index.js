@@ -295,6 +295,15 @@
       ],
     },
     {
+      key: "lumina", icon: "iconTag", label: "说说设置",
+      groups: [
+        { title: "碎碎念数据", items: [
+          { key: "luminaFile", type: "lumina", title: "lumina.yml",
+            desc: "把博客 source/_data/lumina.yml 接进插件，之后「博客数据」那一页就能直接写碎碎念。" },
+        ] },
+      ],
+    },
+    {
       key: "display", icon: "iconLayoutGrid", label: "列表显示",
       groups: [
         { title: "列表显示", items: [
@@ -2586,7 +2595,8 @@
   }
 
   /* 封面图上传:按设置挑去处,返回能直接写进 front-matter 的地址 */
-  async function uploadCoverImage(plugin, image, log) {
+  async function uploadCoverImage(plugin, image, log, label) {
+    const what = label || "封面图";
     const env = hexoNodeEnv();
     if (!env) throw hexoEnvError();
     const mode = String(plugin.data.hexoImageMode || "").trim() || HEXO_DEFAULTS.hexoImageMode;
@@ -2595,22 +2605,27 @@
     /* 复制进博客仓库:直接从站点里引用,不必过图床 */
     if (mode === "repo") {
       const root = String(plugin.data.hexoRoot || "").trim();
-      if (!root) throw new Error("还没填博客根目录,没法把封面图复制进仓库");
+      if (!root) throw new Error(`还没填博客根目录,没法把${what}复制进仓库`);
       const dir = String(plugin.data.hexoAssets || "").trim().replace(/\\/g, "/") || HEXO_ASSETS_DIR;
       const name = hexoAssetName(image.name);
       const target = joinPath(env.path, root, dir, name);
       env.fs.mkdirSync(env.path.dirname(target), { recursive: true });
       env.fs.writeFileSync(target, Buffer.from(image.bytes));
       const url = `${hexoAssetUrlOf(plugin.data)}/${name}`;
-      log(`封面图已复制进仓库:${dir}/${name}`, "ok");
+      log(`${what}已复制进仓库:${dir}/${name}`, "ok");
       return url;
     }
 
     /* 博客园图床:设置里选了它、而且登录着 */
     if (mode === "cnblogs" && plugin._hasMetaAuth()) {
       const url = await cnbUploadImage(plugin._metaAuth(), `cover.${info.ext}`, info.mime, image.bytes);
-      log("封面图已上传到博客园图床", "ok");
+      log(`${what}已上传到博客园图床`, "ok");
       return url;
+    }
+
+    /* 选了博客园图床但没登录:明确报错,别默默回落到 PicGo(用户会看不懂为什么在传图床) */
+    if (mode === "cnblogs") {
+      throw new Error("「本地图片处理」选的是上传到博客园图床，但博客园还没登录 —— 先登录，或把它改成别的处理方式");
     }
 
     /* 其余一律走 PicGo(正文图片也是这么走的):先 HTTP 服务,连不上再调 PicGo.exe */
@@ -2631,7 +2646,7 @@
       remote = await picgoUploadByCli(exe, file);
     }
     if (!remote) throw new Error("PicGo 没给出图片地址");
-    log("封面图已上传到图床", "ok");
+    log(`${what}已上传到图床`, "ok");
     return remote;
   }
 
@@ -2830,6 +2845,749 @@
   }
 
   /* ============================================================
+   * 博客数据（Hexo source/_data 下的 YAML）
+   *
+   * 目标：以「导入现有 yml」为前提做可视化编辑 —— 不是凭空新建一份数据，
+   * 而是把这几个文件当成站点数据的真源，改完原样写回去。
+   *
+   * 为什么不用现成的 YAML 库：
+   *   1. 插件只有 index.js 一个文件，引不了外部依赖；
+   *   2. 更要紧的是**注释**。habit.yml 前 18 行、link.yml 前 16 行全是中文说明，
+   *      lumina.yml 里每个键上还压着一行注释。整份重新序列化一定会把它们冲掉，
+   *      而这几份文件的注释就是文档本身 —— 掉了以后没人知道字段怎么填。
+   *
+   * 所以这里只做「半结构化」解析：解析出节点树，同时记下每个标量在原文里的
+   * 行号与列区间。保存时只替换真正改过的那个区间，其余字节原样不动 ——
+   * 注释、空行、缩进、流式写法（health.yml 的 records 用的是 ``- { ... }``）
+   * 全部保留。代价是不支持多行块标量（| >）的原位编辑，那里标成只读。
+   *
+   * 支持的子集（够覆盖这四份文件，也够覆盖一般 Hexo _data）：
+   *   块映射 / 块序列 / 单行流式映射与序列 / 单双引号 / 行尾注释 / BOM / CRLF
+   * ============================================================ */
+
+  const YML_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+  const YML_DATETIME_RE = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}(:\d{2})?$/;
+
+  /* 中文标签：以「这几份文件里真实出现的键」为准，没收录的按原键名显示 */
+  const YML_LABELS = {
+    name: "名称", type: "类型", start: "开始日期", end: "结束日期",
+    note: "备注", sidebar: "显示在侧栏", goal: "目标天数",
+    goal_weight: "目标体重", goal_fat: "目标体脂", records: "记录",
+    date: "日期", weight: "体重", fat: "体脂",
+    class_name: "分组名", class_desc: "分组简介", link_list: "友链",
+    link: "站点地址", avatar: "头像", descr: "简介",
+    columns: "列表布局", pageSize: "每页条数", showDateGroup: "显示日期分组",
+    showSidebar: "侧栏常显", nickname: "昵称", signature: "签名",
+    notes: "碎碎念", content: "内容", tags: "标签", location: "地点",
+    images: "图片", pinned: "置顶",
+  };
+  const YML_UNITS = { goal_weight: "kg", goal_fat: "%", weight: "kg", fat: "%", goal: "天" };
+  /* 这些键的值通常很长（地址 / 图片），挤在半行里会被截掉后半截 */
+  const YML_WIDE_KEYS = { avatar: 1, images: 1, link: 1, url: 1, cover: 1 };
+  /* 这些键一律上多行输入框（正文 / 备注这类会被写长） */
+  const YML_TEXT_KEYS = { note: 1, content: 1, descr: 1, class_desc: 1, signature: 1 };
+  /* 这一版只接管 lumina.yml（碎碎念那一页）。其他 _data 文件先不进来 ——
+     扫描、导入、渲染都按这张白名单走，少一份文件就少一堆需要照顾的结构。 */
+  const YML_ONLY_FILE = "lumina.yml";
+
+  /* 碎碎念一条能有哪几个字段。date / content 必填，其余都是「有就写、没有就不写」：
+     location 有值才会在页面上显示那枚定位图标，images 有值才有图墙。
+     顺序就是卡片里的显示顺序；list: true 表示这一项是字符串列表。 */
+  const YML_NOTE_FIELDS = [
+    { key: "date", label: "日期", required: true },
+    { key: "content", label: "内容", required: true },
+    { key: "location", label: "地点" },
+    { key: "tags", label: "标签", list: true },
+    { key: "images", label: "图片", list: true },
+    { key: "pinned", label: "置顶" },
+  ];
+
+  /* 枚举键：走分段胶囊，值仍是原来那个字符串 / 数字 */
+  const YML_ENUMS = {
+    type: [["challenge", "打卡计划"], ["habit", "习惯养成"]],
+    columns: [["1", "单栏"], ["2", "双栏"], ["3", "三栏"], ["4", "朋友圈"]],
+  };
+
+  function ymlQuote(s) {
+    return "'" + String(s == null ? "" : s).replace(/\r?\n/g, " ").replace(/'/g, "''") + "'";
+  }
+
+  function ymlUnquote(s) {
+    const t = String(s == null ? "" : s).trim();
+    if (t.length >= 2 && t[0] === "'" && t[t.length - 1] === "'") return t.slice(1, -1).replace(/''/g, "'");
+    if (t.length >= 2 && t[0] === '"' && t[t.length - 1] === '"') {
+      try { return JSON.parse(t); } catch (e) { return t.slice(1, -1); }
+    }
+    return t;
+  }
+
+  function ymlCoerce(text) {
+    const t = String(text == null ? "" : text).trim();
+    if (!t) return null;
+    if (/^(true|yes|on)$/i.test(t)) return true;
+    if (/^(false|no|off)$/i.test(t)) return false;
+    if (/^(null|~)$/i.test(t)) return null;
+    if (/^-?\d+(\.\d+)?$/.test(t)) return Number(t);
+    return t;
+  }
+
+  function ymlSplit(text) {
+    const raw = String(text == null ? "" : text);
+    const bom = raw.charCodeAt(0) === 0xfeff ? "\ufeff" : "";
+    const body = bom ? raw.slice(1) : raw;
+    const eol = /\r\n/.test(body) ? "\r\n" : "\n";
+    const trailing = body.endsWith(eol);
+    const lines = body.split(/\r?\n/);
+    if (trailing) lines.pop();
+    return { bom: bom, eol: eol, trailing: trailing, lines: lines };
+  }
+
+  /* 解析成节点树。scalar 节点带 line / col / endCol —— 保存时靠这个区间原位替换 */
+  function ymlParse(text) {
+    const parts = ymlSplit(text);
+    const L = parts.lines;
+    const ctx = { L: L, i: 0, last: 0 };
+
+    const ind = (l) => { let n = 0; while (n < l.length && l[n] === " ") n++; return n; };
+    const isSkip = (l) => !l.trim() || /^\s*#/.test(l);
+    const isSeqLine = (l) => /^-(\s|$)/.test(l.replace(/^ +/, ""));
+
+    function keySplit(line, from) {
+      let q = "";
+      for (let i = from; i < line.length; i++) {
+        const c = line[i];
+        if (q) {
+          if (q === '"' && c === "\\") { i++; continue; }
+          if (c === q) {
+            if (q === "'" && line[i + 1] === "'") { i++; continue; }
+            q = "";
+          }
+          continue;
+        }
+        if (c === "'" || c === '"') { q = c; continue; }
+        if (c === "#" && (i === from || /\s/.test(line[i - 1]))) return null;
+        if (c === ":") {
+          const nx = line[i + 1];
+          if (nx === undefined || nx === " " || nx === "\t") {
+            return { key: ymlUnquote(line.slice(from, i)), colon: i };
+          }
+        }
+      }
+      return null;
+    }
+
+    function skip() { while (ctx.i < L.length && isSkip(L[ctx.i])) ctx.i++; }
+
+    function quotedEnd(text, from) {
+      const q = text[from];
+      for (let i = from + 1; i < text.length; i++) {
+        if (q === '"' && text[i] === "\\") { i++; continue; }
+        if (text[i] === q) {
+          if (q === "'" && text[i + 1] === "'") { i++; continue; }
+          return i + 1;
+        }
+      }
+      return text.length;
+    }
+
+    function scalarNode(rawText, line, col, quote) {
+      let t = rawText;
+      if (!quote) {
+        const m = /(^|[ \t])#/.exec(t);
+        if (m) t = t.slice(0, m.index + (m[1] ? 1 : 0));
+      }
+      const val = quote ? ymlUnquote(t) : ymlCoerce(t);
+      const keep = t.replace(/\s+$/, "");
+      return {
+        kind: "scalar", value: val, quote: quote || "", raw: keep,
+        line: line, col: col, endCol: col + keep.length, typed: typeof val,
+      };
+    }
+
+    function valueAt(text, line, col) {
+      const t = text.replace(/^\s+/, "");
+      const start = col + (text.length - t.length);
+      if (!t) return { kind: "null", line: line };
+      if (t[0] === "'" || t[0] === '"') {
+        const end = quotedEnd(t, 0);
+        return scalarNode(t.slice(0, end), line, start, t[0]);
+      }
+      if (t[0] === "{") return flowMap(t, line, start);
+      if (t[0] === "[") return flowSeq(t, line, start);
+      return scalarNode(t, line, start, "");
+    }
+
+    /* 单行流式映射 { a: 1, b: "x" } */
+    function flowMap(text, line, start) {
+      const node = { kind: "map", flow: true, entries: [], line: line, endLine: line };
+      const n = text.length;
+      let i = 1;
+      while (i < n) {
+        while (i < n && /[\s,]/.test(text[i])) i++;
+        if (i >= n || text[i] === "}") break;
+        let key;
+        if (text[i] === "'" || text[i] === '"') {
+          const e = quotedEnd(text, i);
+          key = ymlUnquote(text.slice(i, e));
+          i = e;
+          while (i < n && text[i] !== ":") i++;
+        } else {
+          const ks = i;
+          while (i < n && text[i] !== ":" && text[i] !== "}") i++;
+          key = ymlUnquote(text.slice(ks, i));
+        }
+        if (text[i] === ":") i++;
+        while (i < n && text[i] === " ") i++;
+        let vNode;
+        if (i < n && (text[i] === "'" || text[i] === '"')) {
+          const e = quotedEnd(text, i);
+          vNode = scalarNode(text.slice(i, e), line, start + i, text[i]);
+          i = e;
+        } else {
+          const vs = i;
+          let depth = 0;
+          while (i < n) {
+            const c = text[i];
+            if (c === "{" || c === "[") depth++;
+            else if (c === "}" || c === "]") { if (depth === 0) break; depth--; }
+            else if (c === "," && depth === 0) break;
+            i++;
+          }
+          const chunk = text.slice(vs, i);
+          if (/^[\[{]/.test(chunk.trim())) {
+            /* 嵌套流式结构：看得懂但不给原位改，标只读 */
+            vNode = {
+              kind: "scalar", value: ymlUnquote(chunk), raw: chunk, quote: "",
+              line: line, col: start + vs, endCol: start + vs + chunk.replace(/\s+$/, "").length,
+              readonly: true,
+            };
+          } else {
+            vNode = scalarNode(chunk, line, start + vs, "");
+          }
+        }
+        node.entries.push({ key: key, keyLine: line, value: vNode });
+      }
+      return node;
+    }
+
+    function flowSeq(text, line, start) {
+      const node = { kind: "seq", flow: true, items: [], line: line, endLine: line };
+      const n = text.length;
+      let i = 1;
+      while (i < n) {
+        while (i < n && /[\s,]/.test(text[i])) i++;
+        if (i >= n || text[i] === "]") break;
+        if (text[i] === "{") {
+          let depth = 0, j = i;
+          for (; j < n; j++) {
+            if (text[j] === "{") depth++;
+            else if (text[j] === "}") { depth--; if (!depth) { j++; break; } }
+          }
+          node.items.push({ node: flowMap(text.slice(i, j), line, start + i), line: line, endLine: line });
+          i = j;
+          continue;
+        }
+        if (text[i] === "'" || text[i] === '"') {
+          const e = quotedEnd(text, i);
+          node.items.push({ node: scalarNode(text.slice(i, e), line, start + i, text[i]), line: line, endLine: line });
+          i = e;
+          continue;
+        }
+        const vs = i;
+        while (i < n && text[i] !== "," && text[i] !== "]") i++;
+        node.items.push({ node: scalarNode(text.slice(vs, i), line, start + vs, ""), line: line, endLine: line });
+      }
+      return node;
+    }
+
+    /* 块映射。firstLine / firstCol 用于「- key: v」这种 dash 后面紧跟第一条的写法 */
+    function parseMap(indent, firstLine, firstCol) {
+      const node = { kind: "map", entries: [], line: firstLine == null ? ctx.i : firstLine, indent: indent, endLine: null };
+      let inline = firstLine != null;
+      while (true) {
+        let line, lineNo, col;
+        if (inline) { line = L[firstLine]; lineNo = firstLine; col = firstCol; inline = false; }
+        else {
+          skip();
+          if (ctx.i >= L.length) break;
+          line = L[ctx.i]; lineNo = ctx.i;
+          const cur = ind(line);
+          if (cur < indent) break;
+          if (cur > indent) { ctx.i++; continue; }
+          if (isSeqLine(line)) break;
+          col = cur;
+        }
+        const kv = keySplit(line, col);
+        if (!kv) break;
+        const after = line.slice(kv.colon + 1);
+        const valText = after.trim();
+        let valueNode;
+        if (!valText) {
+          ctx.i = lineNo + 1;
+          ctx.last = lineNo;
+          const nested = parseBlock(indent + 1);
+          valueNode = nested || { kind: "null", line: lineNo };
+        } else if (valText[0] === "|" || valText[0] === ">") {
+          /* 多行块标量：整段吃掉，只读（原位替换做不了，也不该悄悄改成单行） */
+          const body = [];
+          let j = lineNo + 1;
+          while (j < L.length && (isSkip(L[j]) || ind(L[j]) > indent)) {
+            body.push(L[j].trim() ? L[j].slice(ind(L[j])) : "");
+            j++;
+          }
+          valueNode = {
+            kind: "scalar", value: body.join("\n"), raw: valText, quote: "",
+            line: lineNo, col: kv.colon + 2, endCol: line.length, multi: true, readonly: true,
+          };
+          ctx.i = j;
+          ctx.last = Math.max(ctx.last, j - 1);
+        } else {
+          const off = kv.colon + 1 + (after.length - after.replace(/^[ \t]+/, "").length);
+          valueNode = valueAt(line.slice(off), lineNo, off);
+          ctx.i = lineNo + 1;
+          ctx.last = lineNo;
+        }
+        node.entries.push({ key: kv.key, keyLine: lineNo, value: valueNode });
+        node.endLine = valueNode && valueNode.endLine != null
+          ? valueNode.endLine : Math.max(node.endLine == null ? lineNo : node.endLine, lineNo);
+      }
+      if (node.endLine == null) node.endLine = node.line;
+      return node;
+    }
+
+    function parseSeq(indent) {
+      const node = { kind: "seq", items: [], line: ctx.i, indent: indent, endLine: null };
+      while (true) {
+        skip();
+        if (ctx.i >= L.length) break;
+        const line = L[ctx.i];
+        const cur = ind(line);
+        if (cur < indent) break;
+        if (cur > indent) { ctx.i++; continue; }
+        if (!isSeqLine(line)) break;
+        const itemLine = ctx.i;
+        let col = cur + 1;
+        while (col < line.length && (line[col] === " " || line[col] === "\t")) col++;
+        const rest = line.slice(col);
+        let valueNode;
+        if (!rest.trim()) {
+          ctx.last = itemLine;
+          ctx.i = itemLine + 1;
+          valueNode = parseBlock(indent + 1) || { kind: "null", line: itemLine };
+        } else if (/^[\[{]/.test(rest)) {
+          /* "- { a: 1 }"：先走流式，别让括号里的冒号被当成分隔符 */
+          valueNode = valueAt(rest, itemLine, col);
+          ctx.i = itemLine + 1;
+          ctx.last = itemLine;
+        } else if (keySplit(line, col)) {
+          valueNode = parseMap(col, itemLine, col);
+        } else {
+          valueNode = valueAt(rest, itemLine, col);
+          ctx.i = itemLine + 1;
+          ctx.last = itemLine;
+        }
+        const endLine = Math.max(itemLine, valueNode && valueNode.endLine != null ? valueNode.endLine : ctx.last);
+        node.items.push({ node: valueNode, line: itemLine, endLine: endLine });
+        node.endLine = endLine;
+      }
+      if (node.endLine == null) node.endLine = node.line;
+      return node;
+    }
+
+    function parseBlock(indentMin) {
+      skip();
+      if (ctx.i >= L.length) return null;
+      const line = L[ctx.i];
+      const cur = ind(line);
+      if (cur < indentMin) return null;
+      if (isSeqLine(line)) return parseSeq(cur);
+      if (keySplit(line, cur)) return parseMap(cur);
+      const node = scalarNode(line.slice(cur), ctx.i, cur, "");
+      node.readonly = true;
+      ctx.i++;
+      ctx.last = ctx.i - 1;
+      return node;
+    }
+
+    let root = null;
+    try {
+      root = parseBlock(0);
+    } catch (e) {
+      return { ok: false, error: errText(e), parts: parts, lines: L };
+    }
+    return { ok: true, root: root, parts: parts, lines: L };
+  }
+
+  /* 单个标量化成 YAML 文本：沿用原来的引号风格，该加引号的补上 */
+  function ymlScalarText(v, node) {
+    if (v === null || v === undefined) return "";
+    if (typeof v === "boolean") return v ? "true" : "false";
+    if (typeof v === "number") return Number.isFinite(v) ? String(v) : "''";
+    const s = String(v).replace(/\r?\n/g, " ");
+    const q = (node && node.quote) || "";
+    const mustQuote = !s
+      || /^[\s#\-?:,\[\]{}&*!|>'"%@`]/.test(s)
+      || /[:#]\s/.test(s)
+      || /\s$/.test(s)
+      || /^(true|false|null|yes|no|on|off|~)$/i.test(s)
+      || /^-?\d+(\.\d+)?$/.test(s);
+    if (q === '"' && !/[\\"]/.test(s)) return '"' + s + '"';
+    if (q === "'" || q === '"' || mustQuote) return ymlQuote(s);
+    return s;
+  }
+
+  /* 写回：先按行原位替换标量，再倒序做整块删除 / 插入，保证行号不串 */
+  function ymlWrite(text, ops) {
+    const parts = ymlSplit(text);
+    const L = parts.lines.slice();
+    ops = ops || {};
+
+    const byLine = {};
+    (ops.scalars || []).forEach((it) => {
+      const node = it.node;
+      if (!node || node.kind !== "scalar" || node.readonly || node.multi) return;
+      if (node.line == null || node.col == null || node.endCol == null) return;
+      const raw = ymlScalarText(it.value, node);
+      if (raw === String(L[node.line]).slice(node.col, node.endCol)) return;
+      (byLine[node.line] = byLine[node.line] || []).push({ from: node.col, to: node.endCol, raw: raw });
+    });
+    Object.keys(byLine).forEach((k) => {
+      const row = byLine[k].sort((a, b) => b.from - a.from);
+      let s = L[Number(k)];
+      row.forEach((p) => { s = s.slice(0, p.from) + p.raw + s.slice(p.to); });
+      L[Number(k)] = s;
+    });
+
+    (ops.delItems || []).slice().sort((a, b) => b.line - a.line).forEach((d) => {
+      const from = Math.max(0, d.line);
+      let to = Math.min(L.length - 1, d.endLine == null ? d.line : d.endLine);
+      /* exact：只删这几行。默认会顺带吃掉后面那条空行（删整条碎碎念时正需要），
+         但「删一个字段」时不行 —— 那会把下一条的空行也啃掉 */
+      if (!d.exact && to + 1 < L.length && !L[to + 1].trim()) to++;
+      L.splice(from, to - from + 1);
+    });
+
+    (ops.addLines || []).slice().sort((a, b) => b.at - a.at).forEach((a) => {
+      const at = Math.max(0, Math.min(L.length, a.at));
+      L.splice(at, 0, ...(a.lines || []));
+    });
+
+    return parts.bom + L.join(parts.eol) + (parts.trailing ? parts.eol : "");
+  }
+
+  function ymlWalkScalars(node, fn) {
+    if (!node) return;
+    if (node.kind === "scalar") { fn(node); return; }
+    if (node.kind === "seq") node.items.forEach((it) => ymlWalkScalars(it.node, fn));
+    if (node.kind === "map") node.entries.forEach((e) => ymlWalkScalars(e.value, fn));
+  }
+
+  /* 节点 → 控件类型 */
+  function ymlKindOf(key, node) {
+    if (!node) return "text";
+    if (node.kind === "seq") return "seq";
+    if (node.kind === "map") return "map";
+    if (node.readonly) return "readonly";
+    const v = node.value;
+    if (typeof v === "boolean") return "bool";
+    if (typeof v === "number") return "num";
+    const s = v == null ? "" : String(v);
+    if (YML_DATETIME_RE.test(s)) return "datetime";
+    if (YML_DATE_RE.test(s)) return "date";
+    if (YML_TEXT_KEYS[key] || s.length > 34) return "textarea";
+    return "text";
+  }
+
+    /* ---------- 表单渲染 ----------
+     生成 HTML，事件统一交给 Dock 根节点上的委托处理。
+     每个控件挂一个节点 id（n1/d1/s1），改动时按 id 回查节点 ——
+     比在 DOM 里记路径稳，重排渲染也不会错位。 */
+
+  function ymlRegNode(reg, node) { const id = "n" + (++reg.n); reg.nodes.set(id, node); return id; }
+  function ymlRegItem(reg, item) { const id = "d" + (++reg.d); reg.items.set(id, item); return id; }
+  function ymlRegSeq(reg, seq, meta) {
+    const id = "s" + (++reg.s);
+    reg.seqs.set(id, seq);
+    if (reg.seqMeta && meta) reg.seqMeta.set(id, meta);
+    return id;
+  }
+
+  function ymlControlHtml(key, node, reg) {
+    const nid = ymlRegNode(reg, node);
+    const kind = ymlKindOf(key, node);
+    const val = node.value == null ? "" : String(node.value);
+    const en = YML_ENUMS[key];
+    if (kind !== "readonly" && en) {
+      const cur = val;
+      return `<div class="LightgardenSeg" role="radiogroup">${en.map((o) => `
+        <label class="LightgardenSeg__item${String(o[0]) === cur ? " LightgardenSeg__item--on" : ""}">
+          <input type="radio" name="yml-${nid}" value="${escHtml(o[0])}" data-role="yml-scalar" data-nid="${nid}" data-kind="enum"${String(o[0]) === cur ? " checked" : ""}>${escHtml(o[1])}
+        </label>`).join("")}</div>`;
+    }
+    if (kind === "readonly") return `<div class="LightgardenYml__ro">${escHtml(val)}</div>`;
+    if (kind === "bool") {
+      return `<label class="LightgardenSwitch"><input type="checkbox" data-role="yml-scalar" data-nid="${nid}" data-kind="bool"${node.value ? " checked" : ""}><span class="LightgardenSwitch__slider"></span></label>`;
+    }
+    if (kind === "num") {
+      return `<input type="number" step="any" inputmode="decimal" class="LightgardenInput" data-role="yml-scalar" data-nid="${nid}" data-kind="num" value="${escHtml(val)}">`;
+    }
+    if (kind === "date") {
+      return `<input type="date" class="LightgardenInput" data-role="yml-scalar" data-nid="${nid}" data-kind="date" value="${escHtml(val.slice(0, 10))}">`;
+    }
+    if (kind === "datetime") {
+      return `<input type="datetime-local" class="LightgardenInput" data-role="yml-scalar" data-nid="${nid}" data-kind="datetime" value="${escHtml(val.replace(" ", "T").slice(0, 16))}">`;
+    }
+    if (kind === "textarea") {
+      return `<textarea class="LightgardenTextarea" rows="3" data-role="yml-scalar" data-nid="${nid}" data-kind="text">${escHtml(val)}</textarea>`;
+    }
+    return `<input type="text" class="LightgardenInput" data-role="yml-scalar" data-nid="${nid}" data-kind="text" value="${escHtml(val)}" spellcheck="false">`;
+  }
+
+    /* ---------- 碎碎念（lumina.yml 的 notes）----------
+     版式照博客 /lumina/ 那一页：一条一张平铺卡，日期小字在上、正文在下、
+     图片铺成缩略图；点右上角「···」出思源原生菜单，置顶 / 编辑 / 删都在里面。
+     输入区做成轻语那种「写一句 → 回车式发送」，比先点新增再填两遍省事。 */
+
+    /* 缩略图。远程图在桌面端能直接加载（思源 webSecurity=false），
+     加载失败就把外层加个类，退成一块带「图裂」提示的占位，不留破图 */
+  function ymlThumbHtml(url, extra) {
+    const u = String(url == null ? "" : url).trim();
+    if (!u) return "";
+    const cls = `LightgardenYml__thumb${extra ? ` ${extra}` : ""}`;
+    const img = `<img src="${escHtml(u)}" alt="" loading="lazy"
+        onerror="this.parentNode.classList.add('LightgardenYml__thumb--bad')">`;
+    /* 本地刚选的图是 blob: 地址,点开没有意义,就当普通缩略图 */
+    if (u.indexOf("blob:") === 0) return `<span class="${cls}" title="本地图片">${img}</span>`;
+    return `<a class="${cls}" href="${escHtml(u)}" target="_blank" rel="noopener" title="${escHtml(u)}">${img}</a>`;
+  }
+
+  /* 「2026-11-13 09:49」↔ datetime-local 的「2026-11-13T09:49」 */
+  function ymlToInputValue(s) {
+    const t = String(s == null ? "" : s).trim();
+    const m = t.match(/^(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}:\d{2}))?/);
+    if (!m) return "";
+    return m[2] ? `${m[1]}T${m[2]}` : `${m[1]}T00:00`;
+  }
+
+  /* 列表按时间倒序画（置顶的始终在最前）—— 改了时间就会自动挪到对应位置 */
+  function ymlTimeOf(node) {
+    const s = String(ymlScalarOf(node, "date") || "");
+    const m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{2}))?/);
+    if (!m) return 0;
+    return Date.UTC(+m[1], +m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0));
+  }
+
+  function ymlEntryOf(node, key) {
+    if (!node || node.kind !== "map" || !node.entries) return null;
+    return node.entries.find((e) => e.key === key) || null;
+  }
+
+  function ymlScalarOf(node, key) {
+    const e = ymlEntryOf(node, key);
+    if (!e || !e.value || e.value.kind !== "scalar") return "";
+    return e.value.value == null ? "" : e.value.value;
+  }
+
+  function ymlListOf(node, key) {
+    const e = ymlEntryOf(node, key);
+    if (!e || !e.value || e.value.kind !== "seq") return [];
+    return (e.value.items || [])
+      .map((it) => String(it.node && it.node.value == null ? "" : it.node.value))
+      .filter(Boolean);
+  }
+
+  /* 编辑态里那几个字段（复用通用控件生成） */
+  function ymlNoteFieldHtml(def, entry, reg) {
+    const node = entry.value;
+    const kind = ymlKindOf(def.key, node);
+    const ctrl = ymlControlHtml(def.key, node, reg);
+    if (kind === "bool") {
+      return `<div class="LightgardenYml__field LightgardenYml__field--bool">
+        <span class="LightgardenYml__label">${escHtml(def.label)}</span>${ctrl}</div>`;
+    }
+    const wide = kind === "textarea" || kind === "datetime" || kind === "date" || def.list;
+    return `<div class="LightgardenYml__field${wide ? " LightgardenYml__field--wide" : ""}">
+      <span class="LightgardenYml__label">${escHtml(def.label)}</span>${ctrl}</div>`;
+  }
+
+  function ymlNoteListHtml(def, entry, reg) {
+    const seqNode = entry.value;
+    const sid = ymlRegSeq(reg, seqNode, { key: def.key, keyLine: entry.keyLine });
+    const items = seqNode.items || [];
+    const rows = items.map((it) => `<div class="LightgardenYml__scalarRow">
+        ${ymlControlHtml("", it.node, reg)}
+        <button type="button" class="LightgardenYml__icon" data-role="yml-del" data-did="${ymlRegItem(reg, it)}" title="删掉这一条">${lgIcon("iconTrashcan")}</button>
+      </div>`).join("");
+    return `<div class="LightgardenYml__sub">
+      <div class="LightgardenYml__subHead">
+        <span class="LightgardenYml__subName">${escHtml(def.label)}<b>${items.length}</b></span>
+        <span class="LightgardenYml__subActs">
+          <button type="button" class="LightgardenYml__miniBtn" data-role="yml-add" data-sid="${sid}" title="加一条">${lgIcon("iconAdd")}添加</button>
+        </span>
+      </div>
+      ${rows || `<div class="LightgardenYml__subHint">还没有内容</div>`}
+    </div>`;
+  }
+
+  /* 一条碎碎念：阅读态（平铺卡）/ 编辑态（表单） */
+  function ymlNoteCardHtml(item, reg, opts) {
+    const node = item.node;
+    const map = node && node.kind === "map" ? node : null;
+    const did = ymlRegItem(reg, item);
+    const draft = item.line == null;   /* 刚加的、还没写进 yml */
+    const editing = !!(opts && opts.editingItem && map && opts.editingItem === map);
+
+    if (editing) {
+      const fields = [];
+      YML_NOTE_FIELDS.forEach((def) => {
+        const e = ymlEntryOf(map, def.key);
+        if (!e) return;
+        if (e.value && e.value.kind === "scalar") fields.push(ymlNoteFieldHtml(def, e, reg));
+      });
+      const lists = YML_NOTE_FIELDS.filter((d) => d.list)
+        .map((def) => (ymlEntryOf(map, def.key) ? ymlNoteListHtml(def, ymlEntryOf(map, def.key), reg) : ""))
+        .join("");
+      return `<div class="LightgardenYml__note LightgardenYml__note--editing" data-did="${did}">
+        <div class="LightgardenYml__noteHead">
+          <span class="LightgardenYml__noteDate">编辑中</span>
+          ${draft ? `<span class="LightgardenYml__noteDraft">未发布</span>` : ""}
+          <button type="button" class="LightgardenYml__doneBtn" data-role="yml-edit-done">完成</button>
+        </div>
+        <div class="LightgardenYml__grid">${fields.join("")}</div>
+        ${lists}
+      </div>`;
+    }
+
+    const dateTxt = String(ymlScalarOf(map, "date") || "");
+    const contentTxt = String(ymlScalarOf(map, "content") || "");
+    const locTxt = String(ymlScalarOf(map, "location") || "");
+    const tags = ymlListOf(map, "tags");
+    const images = ymlListOf(map, "images");
+    const pinned = !!ymlScalarOf(map, "pinned");
+
+    return `<div class="LightgardenYml__note" data-did="${did}">
+      <div class="LightgardenYml__noteHead">
+        <span class="LightgardenYml__noteDate">${escHtml(dateTxt || "未填日期")}</span>
+        ${locTxt ? `<span class="LightgardenYml__noteLoc">${escHtml(locTxt)}</span>` : ""}
+        ${pinned ? `<span class="LightgardenYml__pin">置顶</span>` : ""}
+        ${draft ? `<span class="LightgardenYml__noteDraft">未发布</span>` : ""}
+        <button type="button" class="LightgardenYml__noteMenu" data-role="yml-note-menu" data-did="${did}" title="更多"><span class="LightgardenYml__dots">⋯</span></button>
+      </div>
+      ${contentTxt ? `<div class="LightgardenYml__noteText">${escHtml(contentTxt)}</div>` : ""}
+      ${images.length ? `<div class="LightgardenYml__thumbs">${images.map((u) => ymlThumbHtml(u)).join("")}</div>` : ""}
+      ${tags.length ? `<div class="LightgardenYml__noteTags">${tags.map((t) => `<span class="LightgardenYml__tag">#${escHtml(t)}</span>`).join("")}</div>` : ""}
+    </div>`;
+  }
+
+  function ymlNotesBlockHtml(seq, reg, path, opts) {
+    const items = (seq.items || []).slice().sort((a, b) => {
+      const pa = ymlScalarOf(a.node, "pinned") ? 1 : 0;
+      const pb = ymlScalarOf(b.node, "pinned") ? 1 : 0;
+      if (pa !== pb) return pb - pa;
+      return ymlTimeOf(b.node) - ymlTimeOf(a.node);
+    });
+    const cards = items.map((it) => ymlNoteCardHtml(it, reg, opts)).join("");
+    return `<div class="LightgardenYml__notes" data-seqname="${escHtml(path)}">
+      <div class="LightgardenYml__notesHead">碎碎念<b>${items.length}</b></div>
+      ${cards
+        ? `<div class="LightgardenYml__list">${cards}</div>`
+        : `<div class="LightgardenYml__subHint">还没有碎碎念 —— 上面写一句，点右边那个箭头就加上了</div>`}
+    </div>`;
+  }
+
+  /* 输入区：轻语那种「写一句 → 发送」 */
+  function ymlComposerHtml(compose) {
+    const imgs = (compose && compose.images) || [];
+    const tags = (compose && compose.tags) || [];
+    const locChip = (compose && compose.location) ? `<span class="LightgardenYml__tag LightgardenYml__tag--closable">${lgIcon("iconGlobe")}${escHtml(compose.location)}
+        <button type="button" class="LightgardenYml__mediaX" data-role="yml-compose-unloc" title="去掉地点">${lgIcon("iconClose")}</button>
+      </span>` : "";
+    const media = imgs.map((it) => `<span class="LightgardenYml__mediaItem">
+        ${ymlThumbHtml(it && it.url ? it.url : it, "LightgardenYml__thumb--sm")}
+        <button type="button" class="LightgardenYml__mediaX" data-role="yml-compose-drop" data-url="${escHtml(it && it.url ? it.url : it)}" title="移除这张图">${lgIcon("iconClose")}</button>
+      </span>`).join("")
+      + tags.map((t) => `<span class="LightgardenYml__tag LightgardenYml__tag--closable">#${escHtml(t)}
+          <button type="button" class="LightgardenYml__mediaX" data-role="yml-compose-untag" data-tag="${escHtml(t)}" title="移除这个标签">${lgIcon("iconClose")}</button>
+        </span>`).join("")
+      + locChip;
+
+    return `<div class="LightgardenYml__composer">
+      <textarea class="LightgardenYml__composeText" data-role="yml-compose-text" rows="3"
+        placeholder="现在的想法是 …">${escHtml((compose && compose.text) || "")}</textarea>
+      <div class="LightgardenYml__composeMedia" data-role="yml-compose-media">${media ? `${media}
+        <button type="button" class="LightgardenYml__mediaAdd" data-role="yml-compose-img" title="添加本地图片">${lgIcon("iconAdd")}</button>` : ""}</div>
+      <div class="LightgardenYml__composeRow" data-role="yml-compose-row"></div>
+      <div class="LightgardenYml__composeBar">
+        <button type="button" class="LightgardenYml__composeBtn" data-role="yml-compose-tag" title="标签">${lgIcon("iconTag")}</button>
+        <button type="button" class="LightgardenYml__composeBtn" data-role="yml-compose-img" title="图片">${lgIcon("iconImage")}</button>
+        <button type="button" class="LightgardenYml__composeBtn" data-role="yml-compose-loc" title="地点">${lgIcon("iconGlobe")}</button>
+        <button type="button" class="LightgardenYml__composeBtn" data-role="yml-reload" title="重新从磁盘读取（会丢弃没发布的改动）">${lgIcon("iconRefresh")}</button>
+        <span class="LightgardenYml__composeSpring"></span>
+        <button type="button" class="LightgardenYml__send" data-role="yml-publish" title="写回 lumina.yml 并部署">发布</button>
+        <button type="button" class="LightgardenYml__send" data-role="yml-compose-send" title="添加（Ctrl+Enter）">添加</button>
+      </div>
+    </div>`;
+  }
+
+  /* 整份文件的表单：这一版只认 lumina.yml，所以只渲染 notes 那一块 */
+  function ymlFormHtml(doc, reg, opts) {
+    const root = doc && doc.root;
+    if (!root) return lgEmpty("iconFile", "这个文件里没有可编辑的数据");
+    if (root.kind === "map") {
+      const notes = root.entries.find((e) => e.key === "notes");
+      if (!notes || !notes.value || notes.value.kind !== "seq") {
+        return lgEmpty("iconFile", "lumina.yml 里没有 notes 列表");
+      }
+      return ymlNotesBlockHtml(notes.value, reg, "root.notes", opts);
+    }
+    if (root.kind === "seq") return ymlNotesBlockHtml(root, reg, "root", opts);
+    return lgEmpty("iconFile", "这个文件不是列表 / 映射，暂时不支持编辑");
+  }
+
+  /* ---------- 序列化：新条目 / 新字段 ---------- */
+
+  function ymlEmptyScalar(v) {
+    return {
+      kind: "scalar", value: v, quote: "", raw: "",
+      line: null, col: null, endCol: null, typed: typeof v,
+    };
+  }
+
+  /* 一整条新碎碎念 → 若干行（'  - date: …' 起头）。只在发布时调用 */
+  function ymlItemLines(node, indent) {
+    const pad = " ".repeat(indent == null ? 2 : indent);
+    const entries = (node && node.entries) || [];
+    if (!entries.length) return [`${pad}- ''`];
+    const lines = [];
+    entries.forEach((e, i) => {
+      const head = (i === 0 ? `${pad}- ` : `${pad}  `);
+      const v = e.value;
+      if (v && v.kind === "seq") {
+        const items = (v.items || []).filter((it) => it.node);
+        lines.push(`${head}${e.key}:`);
+        if (!items.length) lines.push(`${pad}    - ''`);
+        items.forEach((it) => lines.push(`${pad}    - ${ymlScalarText(it.node.value, null)}`));
+      } else {
+        lines.push(`${head}${e.key}: ${ymlScalarText(v ? v.value : "", null)}`);
+      }
+    });
+    return lines;
+  }
+
+  /* 给已有条目补一个字段 → 1~N 行 */
+  function ymlFieldLines(key, entry, indent) {
+    const pad = " ".repeat(indent == null ? 4 : indent);
+    const v = entry && entry.value;
+    if (v && v.kind === "seq") {
+      const items = (v.items || []).filter((it) => it.node);
+      return [`${pad}${key}:`].concat(items.length
+        ? items.map((it) => `${pad}  - ${ymlScalarText(it.node.value, null)}`)
+        : [`${pad}  - ''`]);
+    }
+    return [`${pad}${key}: ${ymlScalarText(v ? v.value : "", null)}`];
+  }
+
+  /* ============================================================
    * 插件主体
    * ============================================================ */
 
@@ -2944,6 +3702,15 @@
       if (!this.data.docExtras || typeof this.data.docExtras !== "object") {
         this.data.docExtras = {};
       }
+      /* 博客数据视图接管过哪些 yml:{ files: ["habit.yml", ...], active: "habit.yml" }。
+         存的是文件名,不是内容 —— 内容永远以磁盘上那份文件为准 */
+      if (!this.data.blogYaml || typeof this.data.blogYaml !== "object") {
+        this.data.blogYaml = { files: [], active: "" };
+      }
+      if (!Array.isArray(this.data.blogYaml.files)) this.data.blogYaml.files = [];
+      /* 这一版只接管 lumina.yml：之前导入过的别的文件直接从清单里摘掉 */
+      this.data.blogYaml.files = this.data.blogYaml.files.filter((f) => f === YML_ONLY_FILE);
+      if (typeof this.data.blogYaml.active !== "string") this.data.blogYaml.active = "";
       /* 上次用的发布目标:重开弹窗时直接落回上次那个平台 */
       if (this.data.lastTarget !== "hexo" && this.data.lastTarget !== "cnblogs") {
         this.data.lastTarget = "cnblogs";
@@ -3056,6 +3823,7 @@
     }
 
     onunload() {
+      this._ymlCloseMenu();
       if (this._selOutside) document.removeEventListener("click", this._selOutside);
       this._flushSave();
     }
@@ -3217,12 +3985,14 @@
       const navBox = root.querySelector('[data-role="nav"]');
       const bottomBox = root.querySelector('[data-role="nav-bottom"]');
       if (navBox) {
-        /* 上面三个:收集发布清单 + 两个平台各自的工作台(它们要办的事差得太远,
-           挤在一个视图里只会互相干扰);下面一个:设置 */
+        /* 上面四个:收集发布清单 + 两个平台各自的工作台 + 博客数据(_data 的 yml)。
+           前三个是「发文章」,最后一个是「改站点数据」,所以排在 Hexo 后面。
+           下面一个:设置 */
         navBox.innerHTML =
           this._navItemHtml("queue", "iconInbox", "发布清单 · 管理要发布的文档") +
           this._navItemHtml("cnblogs", "iconCloud", "博客园 · 账号、待发布与已发布") +
-          this._navItemHtml("hexo", "iconFileText", "Hexo · 博客仓库、待发布与已发布");
+          this._navItemHtml("hexo", "iconFileText", "Hexo · 博客仓库、待发布与已发布") +
+          this._navItemHtml("blogdata", "iconDatabase", "博客数据 · source/_data 里的 yml");
       }
       if (bottomBox) {
         bottomBox.innerHTML =
@@ -3338,11 +4108,13 @@
     }
 
     _switchView(view, opts) {
-      if (!["queue", "cnblogs", "hexo", "settings"].includes(view)) return;
+      if (!["queue", "cnblogs", "hexo", "blogdata", "settings"].includes(view)) return;
       /* 离开(或重进)发布页前先把弹窗里的表单值收进内存,再收掉弹窗 ——
          弹窗挂在 document.body 上,不清掉会一直盖在新视图上面。 */
       if (this._ui.view && this._ui.view !== "settings" && !(opts && opts.keepForm)) this._collectPublishForm();
       this._ui.view = view;
+      /* 离开博客数据页就把绘制目标摘掉:那份 yml 的重绘不该写进别的视图 */
+      if (view !== "blogdata") this._ymlEl = null;
       this._clearModals();
       this._syncNav();
       const main = this._ui.root && this._ui.root.querySelector('[data-role="main"]');
@@ -3350,6 +4122,7 @@
       if (view === "queue") this._renderQueueView(main);
       else if (view === "cnblogs") this._renderCnblogsView(main);
       else if (view === "hexo") this._renderHexoView(main);
+      else if (view === "blogdata") this._renderYamlView(main);
       else this._renderSettingsView(main);
     }
 
@@ -7574,6 +8347,24 @@
             </button>
           </div>`;
       }
+      if (it.type === "lumina") {
+        const files = (this.data.blogYaml && Array.isArray(this.data.blogYaml.files)) ? this.data.blogYaml.files : [];
+        const has = files.indexOf(YML_ONLY_FILE) >= 0;
+        const scan = this._ymlScan();
+        const found = !!(scan.ok && scan.files.some((f) => f.name === YML_ONLY_FILE));
+        let tip;
+        if (has) tip = `已接管 ${YML_ONLY_FILE}`;
+        else if (!scan.ok) tip = scan.reason;
+        else if (!found) tip = `source/_data 里没有 ${YML_ONLY_FILE}`;
+        else tip = "还没导入";
+        return `<div class="LightgardenSetText">
+            <span class="LightgardenYml__impState${has ? " LightgardenYml__impState--on" : ""}">${escHtml(tip)}</span>
+            ${has
+              ? `<button type="button" class="LightgardenSetBtn" data-role="s-lumina-import">${lgIcon("iconRefresh")}重新导入</button>
+                 <button type="button" class="LightgardenSetBtn LightgardenSetBtn--danger" data-role="s-lumina-remove">${lgIcon("iconClear")}移除</button>`
+              : `<button type="button" class="LightgardenSetBtn" data-role="s-lumina-import"${found ? "" : " disabled"}>${lgIcon("iconAdd")}导入</button>`}
+          </div>`;
+      }
       if (it.type === "text") {
         return `<div class="LightgardenSetText">
             <input type="text" class="LightgardenSetInput${it.wide ? " LightgardenSetInput--wide" : ""}"
@@ -7633,7 +8424,33 @@
       else if (pane.key === "defaults") this._wirePaneDefaults(box);
       else if (pane.key === "display") this._wirePaneDisplay(box);
       else if (pane.key === "hexo") this._wirePaneHexo(box);
+      else if (pane.key === "lumina") this._wirePaneLumina(box);
       else this._wirePaneData(box);
+    }
+
+    /* 说说设置：只有「导入 / 重新导入 / 移除」三件事。
+       这一版只接管 lumina.yml，所以不给下拉，直接对着这一个文件来 */
+    _wirePaneLumina(box) {
+      const imp = box.querySelector('[data-role="s-lumina-import"]');
+      if (imp) {
+        imp.addEventListener("click", () => {
+          const scan = this._ymlScan();
+          if (!scan.ok) { showMessage(`${NAME}:${scan.reason}`, "error"); return; }
+          if (!scan.files.some((f) => f.name === YML_ONLY_FILE)) {
+            showMessage(`${NAME}:source/_data 里没有 ${YML_ONLY_FILE}`, "error");
+            return;
+          }
+          this._ymlImport(YML_ONLY_FILE);
+          this._paintSetMain();
+        });
+      }
+      const rm = box.querySelector('[data-role="s-lumina-remove"]');
+      if (rm) {
+        rm.addEventListener("click", () => {
+          this._ymlUnimport(YML_ONLY_FILE);
+          this._paintSetMain();
+        });
+      }
     }
 
     _wirePaneAccount(box) {
@@ -8165,5 +8982,1075 @@
       }
       return user;
     }
+    /* ============================================================
+     * 侧栏 Dock：博客数据（source/_data 的 yaml）
+     *
+     * 这一块只干一件事：把博客里那几份 yml 数据文件做成能改的表单。
+     * 三条硬规矩 ——
+     *   1. 必须先「导入」才编辑：面板不认识的文件不去猜、不去建，
+     *      数据以磁盘上那份 yml 为真源，不是插件另存一份；
+     *   2. 保存只改真正动过的那几个字节，注释和排版先留着（见 ymlWrite）；
+     *   3. 改完能就地发布：保存 → 在博客根目录跑部署命令，日志就打在面板里。
+     * ============================================================ */
+
+    _ymlState() {
+      if (!this._yml) {
+        this._yml = {
+          /* 编辑全在内存里，pending 记「还没写进文件」的那几笔：
+             新条目 / 老条目上后加的字段 / 要删的行区间 / 列表里新加的行 */
+          file: "", text: "", doc: null, reg: null, error: "",
+          pending: { items: [], keys: [], drops: [], seqItems: [] },
+          editingItem: null, focusField: "", publishing: false,
+        };
+      }
+      if (!this._yml.compose) {
+        this._yml.compose = { text: "", tags: [], images: [] };
+      }
+      if (!this.data.blogYaml || typeof this.data.blogYaml !== "object") {
+        this.data.blogYaml = { files: [], active: "" };
+      }
+      if (!Array.isArray(this.data.blogYaml.files)) this.data.blogYaml.files = [];
+      if (typeof this.data.blogYaml.active !== "string") this.data.blogYaml.active = "";
+      return this._yml;
+    }
+
+    /* source/_data 的绝对路径；根目录没填 / 非桌面端时给空 */
+    _ymlDir() {
+      const root = String(this.data.hexoRoot || "").trim();
+      const env = hexoNodeEnv();
+      if (!root || !env) return "";
+      return joinPath(env.path, root, "source", "_data");
+    }
+
+    /* 扫目录，给导入面板用 */
+    _ymlScan() {
+      const env = hexoNodeEnv();
+      if (!env) return { ok: false, reason: "当前环境读不到本地文件 —— 请在思源桌面端使用" };
+      const root = String(this.data.hexoRoot || "").trim();
+      if (!root) return { ok: false, reason: "还没填博客根目录：设置 → Hexo → 博客根目录" };
+      const dir = joinPath(env.path, root, "source", "_data");
+      if (!env.fs.existsSync(dir)) return { ok: false, reason: `找不到目录：${joinPath(env.path, root, "source", "_data")}` };
+      let names = [];
+      try {
+        names = env.fs.readdirSync(dir).filter((n) => n === YML_ONLY_FILE);
+      } catch (e) {
+        return { ok: false, reason: `读目录失败：${errText(e)}` };
+      }
+      const files = names.sort().map((n) => {
+        let size = 0;
+        try { size = env.fs.statSync(joinPath(env.path, dir, n)).size; } catch (e) { /* 拿不到就算了 */ }
+        return { name: n, size: size };
+      });
+      return { ok: true, dir: dir, files: files };
+    }
+
+    /* ============================================================
+     * 视图四：博客数据 · 碎碎念（lumina.yml 的 notes）
+     *
+     * 编辑全部留在内存里，点「发布到 Hexo」才写回 yml ——
+     * 边打字边落盘太容易手滑改坏线上数据，而且 yml 一脏，博客构建就跟着变。
+     * 所以这里维护一份 pending（新条目 / 后加的字段 / 删掉的行区间 / 列表新行），
+     * 发布时一次性用 ymlWrite 贴回原文，注释与排版照旧保留。
+     * ============================================================ */
+
+    /* ---------- 骨架 ---------- */
+
+    _renderYamlView(main) {
+      this._clearModals();
+      this._ymlCloseMenu();
+      main.innerHTML = `
+        <div class="LightgardenView LightgardenYml">
+          <div data-role="yml-compose"></div>
+          <div class="LightgardenYml__form" data-role="yml-body"></div>
+        </div>`;
+
+      this._ymlEl = main;
+      if (!main.dataset.ymlWired) {
+        main.dataset.ymlWired = "1";
+        main.addEventListener("input", (ev) => this._ymlOnEdit(ev));
+        main.addEventListener("change", (ev) => this._ymlOnEdit(ev));
+        main.addEventListener("click", (ev) => this._ymlOnAction(ev));
+        main.addEventListener("keydown", (ev) => this._ymlOnKey(ev));
+      }
+
+      const files = this.data.blogYaml.files;
+      const want = files.includes(this.data.blogYaml.active) ? this.data.blogYaml.active : files[0];
+      if (!want) {
+        this._ymlPaint();
+        return;
+      }
+      if (this._ymlState().file === want && this._ymlState().doc) {
+        this._ymlPaintCompose();
+        this._ymlPaint();
+        return;
+      }
+      this._ymlLoad(want);
+    }
+
+    _ymlPaint() {
+      if (!this._ymlEl) return;
+      const top = this._ymlEl.scrollTop;
+      this._ymlPaintList();
+      this._ymlEl.scrollTop = top;
+      const st = this._ymlState();
+      if (st.focusField) {
+        const want = st.focusField;
+        st.focusField = "";
+        const hit = this._ymlEl.querySelector(
+          `.LightgardenYml__note--editing [data-field="${want}"] input, .LightgardenYml__note--editing [data-field="${want}"] textarea`
+        );
+        if (hit && typeof hit.focus === "function") hit.focus();
+      }
+    }
+
+    _ymlPaintList() {
+      const box = this._ymlEl.querySelector('[data-role="yml-body"]');
+      if (!box) return;
+      const st = this._ymlState();
+      const files = this.data.blogYaml.files;
+
+      if (!files.length) {
+        box.innerHTML = `<div class="LightgardenYml__card LightgardenYml__empty">
+            ${lgIcon("iconTag", "LightgardenEmpty__icon")}
+            <div class="LightgardenYml__emptyTitle">还没导入 lumina.yml</div>
+            <div class="LightgardenYml__hint">去 <b>设置 → 说说设置</b> 里点一下「导入」，之后这一页就能直接写碎碎念。</div>
+          </div>`;
+        return;
+      }
+      if (!st.file) { box.innerHTML = `<div class="LightgardenYml__hint">去「设置 → 说说设置」导入 lumina.yml。</div>`; return; }
+      if (st.error) { box.innerHTML = `<div class="LightgardenYml__card LightgardenYml__err">${escHtml(st.error)}</div>`; return; }
+      if (!st.doc) { box.innerHTML = `<div class="LightgardenYml__hint">正在读取…</div>`; return; }
+      if (!st.doc.ok) {
+        box.innerHTML = `<div class="LightgardenYml__card LightgardenYml__err">这份文件解析不了，为避免写坏，这里不提供编辑：<br>${escHtml(st.doc.error)}</div>`;
+        return;
+      }
+      const reg = { nodes: new Map(), items: new Map(), seqs: new Map(), seqMeta: new Map(), n: 0, d: 0, s: 0 };
+      st.reg = reg;
+      box.innerHTML = ymlFormHtml(st.doc, reg, { editingItem: st.editingItem });
+    }
+
+    /* ---------- 输入区 ---------- */
+
+    _ymlPaintCompose(focusText) {
+      if (!this._ymlEl) return;
+      const box = this._ymlEl.querySelector('[data-role="yml-compose"]');
+      if (!box) return;
+      const st = this._ymlState();
+      if (!this.data.blogYaml.files.length || !st.doc || !st.doc.ok) { box.innerHTML = ""; return; }
+      box.innerHTML = ymlComposerHtml(st.compose);
+      if (focusText) {
+        const ta = box.querySelector('[data-role="yml-compose-text"]');
+        if (ta && typeof ta.focus === "function") ta.focus();
+      }
+    }
+
+    _ymlComposeSend() {
+      const st = this._ymlState();
+      const text = String(st.compose.text || "").trim();
+      if (!text) { showMessage(`${NAME}:先写点什么`, "error"); return; }
+      const seq = this._ymlNotesSeq();
+      if (!seq) { showMessage(`${NAME}:这个文件里没有 notes 列表`, "error"); return; }
+      const indent = seq.indent == null ? 2 : seq.indent;
+      const firstDisk = (seq.items || []).find((it) => it.line != null);
+      const anchor = firstDisk ? firstDisk.line : (seq.line == null ? 0 : seq.line + 1);
+      const node = this._ymlNoteFromCompose(text);
+      seq.items = seq.items || [];
+      seq.items.unshift({ node: node, line: null, endLine: null });
+      st.pending.items.push({ itemNode: node, at: anchor, indent: indent });
+      st.compose = this._ymlEmptyCompose();
+      this._ymlPaintCompose(true);
+      this._ymlPaintList();
+      /* 加完就落盘：他要求「点添加时 yml 里就该有这条」 */
+      this._ymlFlush();
+    }
+
+    _ymlNoteFromCompose(text) {
+      const st = this._ymlState();
+      const entries = [];
+      const mk = (key, value) => ({ key: key, keyLine: null, value: ymlEmptyScalar(value) });
+      /* 输入区没有日期控件（照轻语那套），时间是「发出去的那一刻」；
+         想改成别的时间就点卡片右上角 → 编辑 */
+      entries.push(mk("date", fmtYmdHms(new Date()).slice(0, 16)));
+      entries.push(mk("content", text));
+      const loc = String(st.compose.location || "").trim();
+      if (loc) entries.push(mk("location", loc));
+      const tags = (st.compose.tags || []).filter(Boolean);
+      if (tags.length) {
+        entries.push({
+          key: "tags", keyLine: null,
+          value: { kind: "seq", items: tags.map((t) => ({ node: ymlEmptyScalar(t), line: null, endLine: null })), line: null, endLine: null, indent: 6 },
+        });
+      }
+      const images = (st.compose.images || []).filter(Boolean).map((it) => (it && it.url ? it.url : it));
+      if (images.length) {
+        entries.push({
+          key: "images", keyLine: null,
+          value: { kind: "seq", items: images.map((u) => ({ node: ymlEmptyScalar(u), line: null, endLine: null })), line: null, endLine: null, indent: 6 },
+        });
+      }
+      return { kind: "map", entries: entries, line: null, endLine: null, indent: 4 };
+    }
+
+    /* 输入区里那个「加标签 / 加图片」的展开行 */
+    _ymlComposeRow(kind) {
+      const st = this._ymlState();
+      const row = this._ymlEl.querySelector('[data-role="yml-compose-row"]');
+      if (!row) return;
+      if (row.dataset.kind === kind) {
+        row.innerHTML = "";
+        row.dataset.kind = "";
+        return;
+      }
+      row.dataset.kind = kind;
+      const ph = kind === "location" ? "地点，例如 安庆" : "标签，多个用逗号隔开";
+      const icon = kind === "location" ? "iconGlobe" : "iconTag";
+      row.innerHTML = `<span class="LightgardenYml__rowGlyph">${lgIcon(icon)}</span>
+        <input class="LightgardenInput" data-role="yml-compose-rowinput" placeholder="${escHtml(ph)}" spellcheck="false">
+        <button type="button" class="LightgardenYml__miniBtn" data-role="yml-compose-row-ok">添加</button>
+        <button type="button" class="LightgardenYml__miniBtn" data-role="yml-compose-row-cancel">取消</button>`;
+      const inp = row.querySelector('[data-role="yml-compose-rowinput"]');
+      if (inp && typeof inp.focus === "function") inp.focus();
+      void st;
+    }
+
+    _ymlComposeRowOk() {
+      const st = this._ymlState();
+      const row = this._ymlEl.querySelector('[data-role="yml-compose-row"]');
+      if (!row) return;
+      const kind = row.dataset.kind;
+      const inp = row.querySelector('[data-role="yml-compose-rowinput"]');
+      const val = String((inp && inp.value) || "").trim();
+      if (!val) return;
+      if (kind === "location") {
+        st.compose.location = val;
+      } else if (kind === "tag") {
+        val.split(/[,，、\s]+/).forEach((t) => {
+          const v = t.replace(/^#+/, "").trim();
+          if (v && st.compose.tags.indexOf(v) < 0) st.compose.tags.push(v);
+        });
+      } else if (kind === "image") {
+        val.split(/\s+/).forEach((u) => {
+          if (u && st.compose.images.indexOf(u) < 0) st.compose.images.push(u);
+        });
+      }
+      row.innerHTML = "";
+      row.dataset.kind = "";
+      this._ymlPaintCompose(true);
+    }
+
+    /* 选本地图片：桌面端能直接从磁盘选，字节先留在内存里，
+       真正的上传放到「发布」那一步按 Hexo 的「本地图片处理」设置走 */
+    _ymlPickComposeImages() {
+      const st = this._ymlState();
+      const inp = document.createElement("input");
+      inp.type = "file";
+      inp.accept = "image/png,image/jpeg,image/webp,image/gif,image/avif";
+      inp.multiple = true;
+      inp.addEventListener("change", async () => {
+        const files = inp.files ? Array.from(inp.files) : [];
+        if (!files.length) return;
+        /* 选完就按「本地图片处理」那条设置传掉，拿到的是最终地址 ——
+           数据里只存真实链接，不会留下 blob: 这种临时地址 */
+        showMessage(`${NAME}:正在处理 ${files.length} 张图片…`);
+        for (const f of files) {
+          try {
+            const img = await readPickedImageFile(f);
+            const url = await uploadCoverImage(this, img, () => {}, "图片");
+            st.compose.images.push({ url: url, name: img.name });
+          } catch (e) {
+            showMessage(`${NAME}:图片「${f.name}」没传上去 —— ${errText(e)}`, "error");
+          }
+        }
+        this._ymlPaintCompose(true);
+      });
+      inp.click();
+    }
+
+    /* 发布前把 blob: 占位换成真地址。返回 false 表示有图没处理成功，此时不写 yml */
+    /* 兜底清理：blob: 是浏览器里的临时地址，博客上根本打不开。
+       正常流程里选图时就已经换成真实链接了，走到这儿说明是老数据或手工粘进来的，
+       直接从列表里剔掉并告警 —— 宁可少一张图，也不能往数据文件里写废地址。 */
+    _ymlDropBrokenImages(log) {
+      const st = this._ymlState();
+      let dropped = 0;
+      const seq = this._ymlNotesSeq();
+      if (!seq) return 0;
+      (seq.items || []).forEach((it) => {
+        const e = ymlEntryOf(it.node, "images");
+        if (!e || !e.value || e.value.kind !== "seq") return;
+        const keep = [];
+        const doomed = [];
+        (e.value.items || []).forEach((img) => {
+          const v = String(img.node && img.node.value != null ? img.node.value : "");
+          if (/^(blob:|local:)/.test(v)) { dropped++; doomed.push(img); } else if (v) { keep.push(img); }
+        });
+        if (!doomed.length) return;
+        if (!keep.length) {
+          /* 整块都废：只记「键 + 它的子项」这一个区间 —— 之前既记单行又记整块，
+             两个区间重叠，倒序删时行号错位，会把下一条的内容也删掉 */
+          if (e.keyLine != null) {
+            st.pending.drops.push({
+              line: e.keyLine,
+              endLine: e.value.endLine == null ? e.keyLine : e.value.endLine,
+              exact: true,
+            });
+          }
+          it.node.entries = it.node.entries.filter((x) => x !== e);
+          return;
+        }
+        doomed.forEach((img) => {
+          if (img.line != null) st.pending.drops.push({ line: img.line, endLine: img.line, exact: true });
+        });
+        e.value.items = keep;
+      });
+      if (dropped) {
+        log(`有 ${dropped} 张图片是本地临时地址（博客上打不开），已从数据里去掉，请重新添加`, "warn");
+        showMessage(`${NAME}:${dropped} 张图片链接无效，已移除，请重新选图`, "error");
+      }
+      return dropped;
+    }
+
+    _ymlComposeDrop(url) {
+      const st = this._ymlState();
+      st.compose.images = (st.compose.images || []).filter((it) => (it && it.url ? it.url : it) !== url);
+      this._ymlPaintCompose(true);
+    }
+
+    _ymlComposeUntag(tag) {
+      const st = this._ymlState();
+      st.compose.tags = (st.compose.tags || []).filter((t) => t !== tag);
+      this._ymlPaintCompose(true);
+    }
+
+    _ymlEmptyCompose() {
+      return { text: "", tags: [], images: [], location: "" };
+    }
+
+    /* ---------- 读写 ---------- */
+
+    _ymlNotesSeq() {
+      const st = this._ymlState();
+      const root = st.doc && st.doc.ok ? st.doc.root : null;
+      if (!root) return null;
+      if (root.kind === "seq") return root;
+      const e = root.entries && root.entries.find((x) => x.key === "notes");
+      return e && e.value && e.value.kind === "seq" ? e.value : null;
+    }
+
+    _ymlLoad(file) {
+      const st = this._ymlState();
+      const env = hexoNodeEnv();
+      const dir = this._ymlDir();
+      st.error = "";
+      if (!env) { st.error = "当前环境读不到本地文件 —— 请在思源桌面端使用"; st.doc = null; this._ymlPaint(); return; }
+      if (!dir) { st.error = "还没填博客根目录：设置 → Hexo → 博客根目录"; st.doc = null; this._ymlPaint(); return; }
+      try {
+        const text = String(env.fs.readFileSync(joinPath(env.path, dir, file), "utf8"));
+        st.file = file;
+        st.text = text;
+        st.doc = ymlParse(text);
+        st.pending = { items: [], keys: [], drops: [], seqItems: [] };
+        st.editingItem = null;
+        if (!st.compose) st.compose = this._ymlEmptyCompose();
+        if (this.data.blogYaml.active !== file) {
+          this.data.blogYaml.active = file;
+          this.saveDataSoon();
+        }
+      } catch (e) {
+        st.file = file;
+        st.doc = null;
+        st.text = "";
+        st.error = `读不到 ${file}：${errText(e)}`;
+      }
+      this._ymlPaintCompose();
+      this._ymlPaint();
+    }
+
+    /* 只算「还没写进文件」的改动 */
+    _ymlDirty() {
+      const st = this._ymlState();
+      const p = st.pending || {};
+      let n = (p.items || []).length + (p.keys || []).length + (p.drops || []).length + (p.seqItems || []).length;
+      if (st.doc && st.doc.ok) {
+        ymlWalkScalars(st.doc.root, (nd) => {
+          if (nd.line == null || nd.readonly || nd.multi) return;
+          if (ymlScalarText(nd.value, nd) !== nd.raw) n++;
+        });
+      }
+      return n;
+    }
+
+    /* pending → ymlWrite 的补丁 */
+    _ymlPendingOps() {
+      const st = this._ymlState();
+      const p = st.pending || {};
+      const addLines = [];
+
+      /* ① 新条目：整块生成，全部插在同一个锚点上（新的在上，所以按数组顺序拼） */
+      if ((p.items || []).length) {
+        const first = p.items[0];
+        const lines = [];
+        p.items.forEach((x) => {
+          ymlItemLines(x.itemNode, x.indent).forEach((l) => lines.push(l));
+          /* 条目之间留一行空行 —— 文件里本来就是这么排的，
+             不留的话新条目会紧贴下一条，看着挤 */
+          lines.push("");
+        });
+        addLines.push({ at: first.at, lines: lines });
+      }
+
+      /* ② 给已有条目补的字段：一条条目一次插入，接在它最后一行后面 */
+      const byItem = new Map();
+      (p.keys || []).forEach((x) => {
+        if (!x.item || x.item.line == null) return;
+        if (!byItem.has(x.item)) byItem.set(x.item, []);
+        byItem.get(x.item).push(x.key);
+      });
+      byItem.forEach((keys, item) => {
+        const lines = [];
+        const indent = item.node && item.node.indent != null ? item.node.indent : 4;
+        keys.forEach((k) => {
+          ymlFieldLines(k, ymlEntryOf(item.node, k), indent).forEach((l) => lines.push(l));
+        });
+        addLines.push({ at: item.endLine + 1, lines: lines });
+      });
+
+      /* ③ 列表里新加的一行（编辑态里点「添加」） */
+      (p.seqItems || []).forEach((x) => {
+        if (!x.item || !x.item.node) return;
+        const pad = " ".repeat(x.indent == null ? 6 : x.indent);
+        addLines.push({ at: x.at, lines: [`${pad}- ${ymlScalarText(x.item.node.value, null)}`] });
+      });
+
+      return { addLines: addLines, delItems: (p.drops || []).slice() };
+    }
+
+    /* 有改动就写回 yml，没改动直接返回 true。
+       新增 / 删除 / 字段增删 / 编辑完成 之后都会走它 —— 文件始终是最新的，
+       「发布到 Hexo」只负责部署这一步。 */
+    _ymlFlush() {
+      const st = this._ymlState();
+      if (!st.file || !st.doc || !st.doc.ok) return false;
+      if (!this._ymlDirty()) return true;
+      return this._ymlWriteFile();
+    }
+
+    /* 把内存里的改动写回 yml。返回 true 表示盘上和内存已经一致 */
+    _ymlWriteFile() {
+      const st = this._ymlState();
+      if (!st.file || !st.doc || !st.doc.ok) return false;
+      const env = hexoNodeEnv();
+      const dir = this._ymlDir();
+      if (!env || !dir) { showMessage(`${NAME}:请在思源桌面端、并先填好博客根目录`, "error"); return false; }
+      const abs = joinPath(env.path, dir, st.file);
+      const scalars = [];
+      ymlWalkScalars(st.doc.root, (nd) => { if (nd.line != null) scalars.push({ node: nd, value: nd.value }); });
+      const ops = this._ymlPendingOps();
+      let out;
+      try {
+        out = ymlWrite(st.text, { scalars: scalars, delItems: ops.delItems, addLines: ops.addLines });
+      } catch (e) {
+        showMessage(`${NAME}:拼不出新的 yml —— ${errText(e)}`, "error");
+        return false;
+      }
+      if (out !== st.text) {
+        try {
+          env.fs.writeFileSync(abs, out, "utf8");
+        } catch (e) {
+          showMessage(`${NAME}:写入失败 —— ${errText(e)}`, "error");
+          return false;
+        }
+        st.text = out;
+        st.doc = ymlParse(out);
+        this._ymlLog(`已写入 ${st.file}（${out.length} 字符）`, "ok");
+      }
+      st.pending = { items: [], keys: [], drops: [], seqItems: [] };
+      st.editingItem = null;
+      this._ymlPaintList();
+      return true;
+    }
+
+    /* ---------- 交互 ---------- */
+
+    _ymlOnEdit(ev) {
+      const t = ev.target;
+      if (!t || !t.dataset) return;
+      const st = this._ymlState();
+
+      /* 输入区 */
+      if (t.dataset.role === "yml-compose-text") { st.compose.text = t.value; return; }
+      if (t.dataset.role === "yml-compose-rowinput") return;
+
+      if (t.dataset.role !== "yml-scalar") return;
+      if (!st.reg) return;
+      const node = st.reg.nodes.get(t.dataset.nid);
+      if (!node) return;
+      const kind = t.dataset.kind;
+      if (kind === "num") node.value = t.value === "" ? null : Number(t.value);
+      else if (kind === "bool") node.value = !!t.checked;
+      else if (kind === "datetime") node.value = String(t.value || "").replace("T", " ");
+      else if (kind === "date") node.value = String(t.value || "");
+      else node.value = t.value;
+      /* 阅读态上的日期/正文不用整页重绘，但卡片标题取自日期，改动后随手刷一下列表头 */
+      if (!st.editingItem) this._ymlPaintList();
+      /* 失焦（change）才写盘：打字过程中每敲一个键都碰一次文件没必要 */
+      if (ev.type === "change") this._ymlFlush();
+    }
+
+    /* Ctrl/Cmd + Enter：直接把输入区那条发出去 */
+    _ymlOnKey(ev) {
+      const t = ev.target;
+      if (!t || !t.dataset) return;
+      if ((ev.key === "Enter" || ev.key === "NumpadEnter") && (ev.ctrlKey || ev.metaKey)) {
+        ev.preventDefault();
+        this._ymlComposeSend();
+        return;
+      }
+      if (t.dataset.role === "yml-compose-rowinput" && ev.key === "Enter") {
+        ev.preventDefault();
+        this._ymlComposeRowOk();
+      }
+    }
+
+    _ymlOnAction(ev) {
+      const btn = ev.target && ev.target.closest ? ev.target.closest("[data-role]") : null;
+      if (!btn || !this._ymlEl || !this._ymlEl.contains(btn)) return;
+      const role = btn.dataset.role;
+      if (role === "yml-reload") {
+        this._ymlReload();
+      } else if (role === "yml-publish") {
+        this._ymlPublish();
+      } else if (role === "yml-compose-send") {
+        this._ymlComposeSend();
+      } else if (role === "yml-compose-tag") {
+        this._ymlComposeRow("tag");
+      } else if (role === "yml-compose-img") {
+        this._ymlPickComposeImages();
+      } else if (role === "yml-compose-loc") {
+        this._ymlComposeRow("location");
+      } else if (role === "yml-compose-unloc") {
+        this._ymlState().compose.location = "";
+        this._ymlPaintCompose(true);
+      } else if (role === "yml-compose-row-ok") {
+        this._ymlComposeRowOk();
+      } else if (role === "yml-compose-row-cancel") {
+        const row = this._ymlEl.querySelector('[data-role="yml-compose-row"]');
+        if (row) { row.innerHTML = ""; row.dataset.kind = ""; }
+      } else if (role === "yml-compose-drop") {
+        this._ymlComposeDrop(btn.dataset.url);
+      } else if (role === "yml-compose-untag") {
+        this._ymlComposeUntag(btn.dataset.tag);
+      } else if (role === "yml-note-menu") {
+        this._ymlNoteMenu(btn.dataset.did, btn);
+      } else if (role === "yml-edit-done") {
+        this._ymlState().editingItem = null;
+        this._ymlPaintList();
+        this._ymlFlush();
+      } else if (role === "yml-add") {
+        this._ymlAdd(btn.dataset.sid);
+      } else if (role === "yml-del") {
+        this._ymlDel(btn.dataset.did);
+      }
+    }
+
+    /* 「⋯」菜单：自己画一个贴按钮的弹层。
+       一开始用思源原生的 Menu，但在这套视图里反复出现「点了没反应」——
+       原生菜单要挂 document 级的关闭监听，和 click 派发的时序纠缠不清。
+       自绘之后层级、位置、关闭时机都握在自己手里，也不用赌内核版本。 */
+    _ymlNoteMenu(did, anchor) {
+      const st = this._ymlState();
+      const item = st.reg && st.reg.items.get(did);
+      if (!item || !item.node) return;
+      const node = item.node;
+      const has = (k) => !!ymlEntryOf(node, k);
+      const pinned = !!ymlScalarOf(node, "pinned");
+
+      const rows = [
+        { icon: "iconPin", label: pinned ? "取消置顶" : "置顶", act: () => this._ymlTogglePin(did) },
+        { icon: "iconClock", label: "修改时间", act: () => this._ymlEditTime(did) },
+        { icon: "iconEdit", label: "修改内容", act: () => this._ymlEdit(did) },
+        { sep: true },
+        { icon: "iconGlobe", label: has("location") ? "修改地点" : "添加地点", act: () => this._ymlEditLocation(did) },
+        { icon: "iconTag", label: has("tags") ? "修改标签" : "添加标签", act: () => this._ymlEditTags(did) },
+      ];
+      if (!has("images")) {
+        rows.push({ icon: "iconImage", label: "添加图片", act: () => this._ymlAddKey(did, "images") });
+      }
+      rows.push({ sep: true });
+      rows.push({ icon: "iconTrashcan", label: "删除这条", danger: true, act: () => this._ymlDel(did) });
+
+      this._ymlCloseMenu();
+      const box = document.createElement("div");
+      box.className = "LightgardenYml__menu";
+      box.innerHTML = rows.map((r, i) => (r.sep
+        ? `<div class="LightgardenYml__menuSep"></div>`
+        : `<button type="button" class="LightgardenYml__menuRow${r.danger ? " LightgardenYml__menuRow--danger" : ""}" data-idx="${i}">${lgIcon(r.icon)}<span>${escHtml(r.label)}</span></button>`)).join("");
+      document.body.appendChild(box);
+
+      /* 定位照轻语：先 fixed，向下放不下就翻上去；向左展开 120px，再夹进视口 */
+      const rect = (anchor && anchor.getBoundingClientRect)
+        ? anchor.getBoundingClientRect()
+        : { left: 120, right: 148, top: 120, bottom: 148 };
+      const mh = box.offsetHeight || 240;
+      const mw = box.offsetWidth || 160;
+      const vh = window.innerHeight || 800;
+      const vw = window.innerWidth || 1280;
+      box.style.top = (rect.bottom + 4 + mh > vh ? Math.max(4, rect.top - mh - 4) : rect.bottom + 4) + "px";
+      let left = rect.left - 120;
+      if (left + mw > vw - 4) left = vw - mw - 4;
+      if (left < 4) left = 4;
+      box.style.left = Math.round(left) + "px";
+
+      box.querySelectorAll(".LightgardenYml__menuRow").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const row = rows[Number(btn.dataset.idx)];
+          this._ymlCloseMenu();
+          if (row && row.act) row.act();
+        });
+      });
+
+      this._ymlMenuEl = box;
+      /* 点外面关：延到下一帧再挂（否则触发本次菜单的那一下 click 会把它自己关掉），
+         capture 阶段拦，侧栏 / 编辑区里的点击也能收到 */
+      this._ymlMenuOff = (e) => {
+        if (box.contains(e.target)) return;
+        this._ymlCloseMenu();
+      };
+      this._ymlMenuEsc = (e) => { if (e.key === "Escape") this._ymlCloseMenu(); };
+      setTimeout(() => {
+        if (this._ymlMenuEl !== box) return;
+        document.addEventListener("click", this._ymlMenuOff, true);
+        document.addEventListener("keydown", this._ymlMenuEsc, true);
+      }, 0);
+      void st;
+    }
+
+    _ymlCloseMenu() {
+      if (this._ymlMenuOff) {
+        document.removeEventListener("click", this._ymlMenuOff, true);
+        this._ymlMenuOff = null;
+      }
+      if (this._ymlMenuEsc) {
+        document.removeEventListener("keydown", this._ymlMenuEsc, true);
+        this._ymlMenuEsc = null;
+      }
+      if (this._ymlMenuEl) {
+        if (typeof this._ymlMenuEl.remove === "function") this._ymlMenuEl.remove();
+        else if (this._ymlMenuEl.parentNode) this._ymlMenuEl.parentNode.removeChild(this._ymlMenuEl);
+      }
+      this._ymlMenuEl = null;
+    }
+
+    /* 一个轻量的输入弹窗，改时间 / 地点 / 标签都用它 */
+    _ymlPrompt(title, opts) {
+      const o = opts || {};
+      return new Promise((resolve) => {
+        let decided = false;
+        const done = (v) => { if (!decided) { decided = true; resolve(v); } };
+        this._openModal({
+          title: title,
+          bodyHtml: `<div class="LightgardenYml__prompt">
+              <input class="LightgardenInput" data-role="yml-prompt-input" type="${o.type || "text"}"
+                     value="${escHtml(o.value || "")}" placeholder="${escHtml(o.placeholder || "")}" spellcheck="false">
+              ${o.hint ? `<div class="LightgardenYml__hint">${escHtml(o.hint)}</div>` : ""}
+            </div>`,
+          footHtml: `<button type="button" class="LightgardenBtn LightgardenBtn--ghost LightgardenBtn--small" data-role="modal-close">取消</button>
+            <button type="button" class="LightgardenBtn LightgardenBtn--primary LightgardenBtn--small" data-role="modal-ok">${escHtml(o.okText || "确定")}</button>`,
+          stack: true,
+          onMount: (mask) => {
+            const inp = mask.querySelector('[data-role="yml-prompt-input"]');
+            if (inp) setTimeout(() => { try { inp.focus(); if (inp.select) inp.select(); } catch (e) { /* 忽略 */ } }, 30);
+          },
+          onConfirm: (mask) => {
+            const inp = mask.querySelector('[data-role="yml-prompt-input"]');
+            done(inp ? String(inp.value || "") : "");
+          },
+          onClose: () => done(null),
+        });
+      });
+    }
+
+    /* 改时间：改完这条会按新时间重新排到对应位置（列表是按时间倒序画的） */
+    async _ymlEditTime(did) {
+      const st = this._ymlState();
+      const item = st.reg && st.reg.items.get(did);
+      if (!item) return;
+      const cur = String(ymlScalarOf(item.node, "date") || "");
+      const v = await this._ymlPrompt("修改时间", {
+        type: "datetime-local",
+        value: ymlToInputValue(cur),
+        okText: "保存",
+      });
+      if (v == null) return;
+      const val = String(v).replace("T", " ").slice(0, 16);
+      if (!val) return;
+      this._ymlSetScalarKey(did, "date", val);
+      this._ymlPaintList();
+      this._ymlFlush();
+      showMessage(`${NAME}:时间已改，这条会排到对应位置`);
+    }
+
+    async _ymlEditLocation(did) {
+      const st = this._ymlState();
+      const item = st.reg && st.reg.items.get(did);
+      if (!item) return;
+      const cur = String(ymlScalarOf(item.node, "location") || "");
+      const v = await this._ymlPrompt(cur ? "修改地点" : "添加地点", {
+        value: cur,
+        placeholder: "例如 安庆",
+        okText: "保存",
+      });
+      if (v == null) return;
+      const val = String(v).trim();
+      if (!val) return;
+      this._ymlSetScalarKey(did, "location", val);
+      this._ymlPaintList();
+      this._ymlFlush();
+    }
+
+    async _ymlEditTags(did) {
+      const st = this._ymlState();
+      const item = st.reg && st.reg.items.get(did);
+      if (!item) return;
+      const cur = ymlListOf(item.node, "tags");
+      const v = await this._ymlPrompt(cur.length ? "修改标签" : "添加标签", {
+        value: cur.join(", "),
+        placeholder: "多个用逗号隔开",
+        okText: "保存",
+      });
+      if (v == null) return;
+      const list = String(v).split(/[,，、\s]+/).map((t) => t.replace(/^#+/, "").trim()).filter(Boolean);
+      this._ymlSetListKey(did, "tags", list);
+      this._ymlPaintList();
+      this._ymlFlush();
+    }
+
+    /* 设置一个标量字段（没有就新加一个，顺带把待写记录记上） */
+    _ymlSetScalarKey(did, key, value) {
+      const st = this._ymlState();
+      const item = st.reg && st.reg.items.get(did);
+      if (!item || !item.node || item.node.kind !== "map") return;
+      const node = item.node;
+      const e = ymlEntryOf(node, key);
+      if (e && e.value && e.value.kind === "scalar") {
+        e.value.value = value;
+        return;
+      }
+      if (e) node.entries = node.entries.filter((x) => x !== e);
+      const entry = { key: key, keyLine: null, value: ymlEmptyScalar(value) };
+      node.entries.push(entry);
+      this._ymlSortEntries(node);
+      if (item.line != null) {
+        st.pending.keys = st.pending.keys.filter((x) => !(x.item === item && x.key === key));
+        st.pending.keys.push({ item: item, key: key });
+      }
+    }
+
+    /* 设置一个列表字段（标签这种）：整块换掉，老行删掉、新块发布时插回去 */
+    _ymlSetListKey(did, key, values) {
+      const st = this._ymlState();
+      const item = st.reg && st.reg.items.get(did);
+      if (!item || !item.node || item.node.kind !== "map") return;
+      const node = item.node;
+      const old = ymlEntryOf(node, key);
+      if (old) {
+        if (old.keyLine != null) {
+          st.pending.drops.push({
+            line: old.keyLine,
+            endLine: old.value && old.value.endLine != null ? old.value.endLine : old.keyLine,
+            exact: true,
+          });
+        }
+        node.entries = node.entries.filter((x) => x !== old);
+      }
+      st.pending.keys = st.pending.keys.filter((x) => !(x.item === item && x.key === key));
+      if (!values.length) return;
+      const indent = (node.indent != null ? node.indent : 4) + 2;
+      node.entries.push({
+        key: key,
+        keyLine: null,
+        value: {
+          kind: "seq",
+          items: values.map((v) => ({ node: ymlEmptyScalar(v), line: null, endLine: null })),
+          line: null, endLine: null, indent: indent,
+        },
+      });
+      this._ymlSortEntries(node);
+      if (item.line != null) st.pending.keys.push({ item: item, key: key });
+    }
+
+    _ymlSortEntries(node) {
+      node.entries.sort((a, b) => {
+        const ia = YML_NOTE_FIELDS.findIndex((d) => d.key === a.key);
+        const ib = YML_NOTE_FIELDS.findIndex((d) => d.key === b.key);
+        return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
+      });
+    }
+
+    _ymlEdit(did) {
+      const st = this._ymlState();
+      const item = st.reg && st.reg.items.get(did);
+      if (!item) return;
+      st.editingItem = item.node;
+      this._ymlPaintList();
+    }
+
+    _ymlTogglePin(did) {
+      const st = this._ymlState();
+      const item = st.reg && st.reg.items.get(did);
+      if (!item) return;
+      const e = ymlEntryOf(item.node, "pinned");
+      if (e && e.value && e.value.kind === "scalar") {
+        e.value.value = !e.value.value;
+      } else {
+        this._ymlAddKey(did, "pinned", true);
+        return;
+      }
+      this._ymlPaintList();
+      this._ymlFlush();
+    }
+
+    /* 给某条补一个可选字段，并直接进编辑态让用户填 */
+    _ymlAddKey(did, key, value) {
+      const st = this._ymlState();
+      const item = st.reg && st.reg.items.get(did);
+      if (!item || !item.node || item.node.kind !== "map") return;
+      const node = item.node;
+      if (ymlEntryOf(node, key)) return;
+      const indent = node.indent != null ? node.indent : 4;
+      const def = YML_NOTE_FIELDS.find((d) => d.key === key);
+      const entry = { key: key, keyLine: null, value: null };
+      if (def && def.list) {
+        entry.value = { kind: "seq", items: [], line: null, endLine: null, indent: indent + 2 };
+      } else if (key === "pinned") {
+        entry.value = ymlEmptyScalar(value === undefined ? false : !!value);
+      } else if (key === "date") {
+        entry.value = ymlEmptyScalar(fmtYmdHms(new Date()).slice(0, 16));
+      } else {
+        entry.value = ymlEmptyScalar(value === undefined ? "" : String(value));
+      }
+      node.entries.push(entry);
+      /* 按字段表的顺序站好，别让 location 排到 images 后面 */
+      node.entries.sort((a, b) => {
+        const ia = YML_NOTE_FIELDS.findIndex((d) => d.key === a.key);
+        const ib = YML_NOTE_FIELDS.findIndex((d) => d.key === b.key);
+        return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
+      });
+      if (item.line != null) st.pending.keys.push({ item: item, key: key });
+      st.editingItem = node;
+      st.focusField = key;
+      this._ymlPaintList();
+      this._ymlFlush();
+    }
+
+    /* 列表里加一行（编辑态下 tags / images 的「添加」） */
+    _ymlAdd(sid) {
+      const st = this._ymlState();
+      const seq = st.reg && st.reg.seqs.get(sid);
+      if (!seq) return;
+      const meta = (st.reg.seqMeta && st.reg.seqMeta.get(sid)) || {};
+      const item = { node: ymlEmptyScalar(""), line: null, endLine: null };
+      seq.items = seq.items || [];
+      seq.items.push(item);
+      /* 这个 seq 已经写在盘上的，才需要单独记一行插到哪儿 */
+      if (meta.keyLine != null) {
+        const disk = seq.items.filter((x) => x.line != null);
+        const last = disk[disk.length - 1];
+        st.pending.seqItems.push({
+          seq: seq,
+          item: item,
+          at: (last ? last.endLine : meta.keyLine) + 1,
+          indent: seq.indent == null ? 6 : seq.indent,
+        });
+      }
+      this._ymlPaintList();
+      const rows = this._ymlEl.querySelectorAll('[data-role="yml-scalar"]');
+      const lastEl = rows[rows.length - 1];
+      if (lastEl && typeof lastEl.focus === "function") lastEl.focus();
+    }
+
+    /* 删一条：整条碎碎念，或编辑态里列表中的一行。
+       整条删除要确认，而且**确认后立刻写回 yml** —— 删除是破坏性操作，
+       不能只躺在内存里等发布；其它改动（正文 / 新增）仍然走发布时才落盘。 */
+    async _ymlDel(did) {
+      const st = this._ymlState();
+      const item = st.reg && st.reg.items.get(did);
+      if (!item) return;
+      const seq = this._ymlNotesSeq();
+      const inNotes = !!(seq && seq.items.indexOf(item) >= 0);
+
+      /* 编辑态里 tags / images 的一行：太碎，不弹确认 */
+      if (!inNotes) {
+        if (item.line != null) {
+          st.pending.drops.push({ line: item.line, endLine: item.endLine == null ? item.line : item.endLine });
+        } else {
+          st.pending.seqItems = (st.pending.seqItems || []).filter((x) => x.item !== item);
+        }
+        st.reg.seqs.forEach((s) => {
+          const i = (s.items || []).indexOf(item);
+          if (i >= 0) s.items.splice(i, 1);
+        });
+        this._ymlPaintList();
+        return;
+      }
+
+      const preview = String(ymlScalarOf(item.node, "content") || "").trim().slice(0, 40);
+      const label = preview ? `「${escHtml(preview)}${preview.length >= 40 ? "…" : ""}」` : "这条碎碎念";
+      const ok = await this._askConfirm(
+        `${NAME} · 删除碎碎念`,
+        `确定删除 ${label} 吗？<br><br>删掉后<b>会立刻从 lumina.yml 里移除</b>；博客上要等下次「发布到 Hexo」才消失。`,
+        "删除"
+      );
+      if (!ok) return;
+
+      seq.items.splice(seq.items.indexOf(item), 1);
+      st.pending.items = (st.pending.items || []).filter((x) => x.itemNode !== item.node);
+      st.pending.keys = (st.pending.keys || []).filter((x) => x.item !== item);
+      st.pending.seqItems = (st.pending.seqItems || []).filter((x) => x.item !== item);
+      if (st.editingItem === item.node) st.editingItem = null;
+      /* 已经在盘上的才需要记行区间（新加还没发布的那条，删掉即可） */
+      if (item.line != null) {
+        st.pending.drops.push({ line: item.line, endLine: item.endLine == null ? item.line : item.endLine });
+      }
+      this._ymlPaintList();
+
+      /* 立刻落盘：这样「删了但 yml 里还在」的情况不会再出现 */
+      const wrote = this._ymlWriteFile();
+      showMessage(wrote ? `${NAME}:已删除，yml 已更新` : `${NAME}:已删除，写文件失败，下次发布会补上`, wrote ? undefined : "error");
+    }
+
+    _ymlReload() {
+      const st = this._ymlState();
+      if (!st.file) return;
+      const go = () => this._ymlLoad(st.file);
+      if (this._ymlDirty()) {
+        confirm("重新读取会丢弃还没发布的改动，继续？").then((ok) => { if (ok) go(); }).catch(() => {});
+        return;
+      }
+      go();
+    }
+
+    _ymlSwitch(file) {
+      const st = this._ymlState();
+      if (!file || file === st.file) return;
+      if (this._ymlDirty()) {
+        confirm("还有没发布的改动，切换文件会丢掉，继续？")
+          .then((ok) => { if (ok) this._ymlLoad(file); })
+          .catch(() => {});
+        return;
+      }
+      this._ymlLoad(file);
+    }
+
+    _ymlImport(file) {
+      if (!file) return;
+      if (file !== YML_ONLY_FILE) {
+        showMessage(`${NAME}:这一版只接管 ${YML_ONLY_FILE}`, "error");
+        return;
+      }
+      const st = this._ymlState();
+      const files = this.data.blogYaml.files;
+      if (!files.includes(file)) files.push(file);
+      this.data.blogYaml.active = file;
+      this.saveDataSoon();
+      this._ymlLoad(file);
+      showMessage(`${NAME}:已导入 ${file}`);
+    }
+
+    _ymlUnimport(file) {
+      const st = this._ymlState();
+      const files = this.data.blogYaml.files;
+      const i = files.indexOf(file);
+      if (i < 0) return;
+      files.splice(i, 1);
+      if (this.data.blogYaml.active === file) this.data.blogYaml.active = files[0] || "";
+      this.saveDataSoon();
+      if (st.file === file) {
+        st.file = "";
+        st.doc = null;
+        st.text = "";
+        st.pending = { items: [], keys: [], drops: [], seqItems: [] };
+        if (this._ymlEl) {
+          this._ymlPaintCompose();
+          this._ymlPaintList();
+            }
+      } else if (this._ymlEl) {
+        this._ymlPaintList();
+      }
+      showMessage(`${NAME}:已从面板移除 ${file}（文件没删）`);
+    }
+
+    /* 日志只往发布的那个弹窗里写（页面上不再有日志区） */
+    _ymlLog(text, kind) {
+      const box = this._ymlLogEl;
+      if (!box) return;
+      const row = document.createElement("div");
+      row.className = "LightgardenYml__logLine" + (kind ? ` LightgardenYml__logLine--${kind}` : "");
+      row.textContent = String(text);
+      box.appendChild(row);
+      while (box.childNodes.length > 400 && box.firstChild) box.removeChild(box.firstChild);
+      box.scrollTop = box.scrollHeight;
+    }
+
+    /* 发布 = 写回 yml + 跑部署 */
+    async _ymlPublish() {
+      const st = this._ymlState();
+      if (st.publishing) return;
+      const root = String(this.data.hexoRoot || "").trim();
+      const cmd = String(this.data.hexoDeployCmd || "").trim();
+      if (!root) { showMessage(`${NAME}:先去设置里填博客根目录`, "error"); return; }
+      if (!cmd) { showMessage(`${NAME}:没配部署命令，改完自己去跑 deploy.bat 就行`, "error"); return; }
+      if (!hexoNodeEnv()) { showMessage(`${NAME}:请在思源桌面端使用`, "error"); return; }
+
+      st.publishing = true;
+      /* 日志走弹窗：发布是个要等几十秒的动作，把输出塞在输入框上面
+         会把整页顶下去，也容易被误点走 */
+      const modal = this._openModal({
+        title: `${NAME} · 发布到 Hexo`,
+        wide: true,
+        modalClass: "LightgardenYml__logModal",
+        bodyHtml: `<div class="LightgardenYml__logBox">
+            <div class="LightgardenYml__logTitle">${lgIcon("iconSend")}部署日志</div>
+            <div class="LightgardenYml__log" data-role="yml-log"></div>
+          </div>`,
+        footHtml: `<span class="LightgardenYml__logState" data-role="yml-log-state">正在发布…</span>
+          <button type="button" class="LightgardenBtn LightgardenBtn--small" data-role="modal-close">关闭</button>`,
+        stack: true,
+        onClose: () => { this._ymlLogEl = null; this._ymlLogStateEl = null; },
+      });
+      this._ymlLogEl = modal ? modal.mask.querySelector('[data-role="yml-log"]') : null;
+      this._ymlLogStateEl = modal ? modal.mask.querySelector('[data-role="yml-log-state"]') : null;
+
+      this._ymlLog(`在 ${root} 执行：${cmd}`);
+      let okDone = false;
+      try {
+        /* 图片在「选图」那一步就已经传好了，这里只做兜底：
+           blob: 之类的临时地址一律剔掉，绝不写进数据文件 */
+        this._ymlDropBrokenImages((t, k) => this._ymlLog(t, k));
+        /* 然后把内存里的改动写进 yml —— 这是整页唯一的落盘时机 */
+        if (!this._ymlWriteFile()) {
+          st.publishing = false;
+          this._ymlLog("没有写进文件，发布中止", "err");
+          return;
+        }
+        this._ymlLog("部署期间别关思源，日志会实时打在这里", "warn");
+        const code = await runHexoDeploy(root, cmd, (line) => this._ymlLog(line));
+        if (code !== 0) this._ymlLog(`部署命令退出码 ${code}，按上面的输出排查`, "err");
+        else {
+          okDone = true;
+          this._ymlLog("部署完成，稍等一两分钟就能在博客上看到", "ok");
+          showMessage(`${NAME}:已发布到博客`);
+        }
+      } catch (e) {
+        this._ymlLog(`发布失败：${errText(e)}`, "err");
+        showMessage(`${NAME}:发布失败 —— ${errText(e)}`, "error");
+      }
+      st.publishing = false;
+      if (this._ymlLogStateEl) {
+        this._ymlLogStateEl.textContent = okDone ? "发布完成" : "发布未完成";
+        this._ymlLogStateEl.className = "LightgardenYml__logState" + (okDone ? " LightgardenYml__logState--ok" : " LightgardenYml__logState--err");
+      }
+    }
+
   };
 })();
