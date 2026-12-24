@@ -480,6 +480,40 @@
     }
   }
 
+  /* 思源内核转发(/api/network/forwardProxy):鸿蒙 / 移动端 WebView 里没有
+     Node 的 require("https") 与 Buffer,而博客园接口没有 CORS 头,浏览器
+     fetch 会被直接拦下。交给思源内核代为发起请求并拿回 status / 文本。
+     返回结构与 nodeRequest 对齐:{ status, text }。
+     只用于纯文本请求体(JSON / XML),二进制走 MetaWeblog 的 base64 文本。 */
+  async function kernelForward(method, url, headers, bodyText, timeout) {
+    const h = Object.assign({}, headers || {});
+    const contentType = h["Content-Type"] || h["content-type"] || "";
+    const arg = {
+      url: String(url),
+      method: String(method || "GET").toUpperCase(),
+      timeout: timeout || 30000,
+      contentType: contentType,
+      headers: h,
+    };
+    if (bodyText != null) arg.payload = String(bodyText);
+    const res = await fetchSyncPost("/api/network/forwardProxy", arg);
+    if (!res || res.code !== 0) {
+      throw new Error((res && res.msg) || "思源内核转发请求失败");
+    }
+    const data = res.data || {};
+    let text = data.body == null ? "" : String(data.body);
+    /* 非文本响应内核会以 base64 回传,这里只按 UTF-8 还原文本 */
+    if (data.bodyEncoding === "base64") {
+      try {
+        const bin = atob(text);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        text = new TextDecoder("utf-8").decode(bytes);
+      } catch (e) { /* 保持原样 */ }
+    }
+    return { status: Number(data.status) || 0, text: text };
+  }
+
   /* 文档 → Markdown。
      yfm=false 去掉 YAML 头、addTitle=false 不自动加一级标题 —— 博客园的
      标题单独填,正文里再放一个同名 H1 会重复。
@@ -917,8 +951,25 @@
      浏览器的 fetch 与官方客户端的 node-fetch 请求特征不同(Electron 会多带
      Origin / Sec-Fetch-* 头、UA 与 TLS 指纹也不一样)。若 fetch 拿到 401,
      自动改用 Node 的 https 模块按官方客户端的方式重试一次;哪条通道打通就
-     记住它,后续请求直接走。桌面端 nodeIntegration 开着,require 可用。 */
-  let CNB_VIA = "auto"; /* "auto" | "fetch" | "node" */
+     记住它,后续请求直接走。桌面端 nodeIntegration 开着,require 可用;
+     鸿蒙 / 移动端没有 Node,回退到思源内核转发(kernel)。 */
+  let CNB_VIA = "auto"; /* "auto" | "fetch" | "node" | "kernel" */
+
+  /* 当前环境能不能用 Node 的 https 模块。桌面端(Electron)有;移动端 /
+     浏览器访问内核时没有,有 Buffer 也不够,所以两个都要探。结果缓存,
+     避免每次请求都试探一遍。 */
+  let NODE_HTTP_OK = null;
+  function hasNodeHttp() {
+    if (NODE_HTTP_OK !== null) return NODE_HTTP_OK;
+    NODE_HTTP_OK = false;
+    if (typeof Buffer !== "undefined" && typeof require === "function") {
+      try {
+        const https = require("https");
+        NODE_HTTP_OK = !!(https && typeof https.request === "function");
+      } catch (e) { /* 没有 Node 模块 */ }
+    }
+    return NODE_HTTP_OK;
+  }
 
   function nodeRequest(method, url, headers, bodyBuf) {
     return new Promise((resolve, reject) => {
@@ -955,7 +1006,8 @@
     });
   }
 
-  /* 统一请求(JSON):fetch 拿到 401 时用 Node 通道复核一次 */
+  /* 统一请求(JSON):fetch 不行(401 或跨域被拦)时按环境回退 ——
+     桌面端走 Node https,没有 Node 的移动端走思源内核转发 */
   async function cnbRequest(method, url, pat, body) {
     const headers = cnbAuthHeaders(pat);
     let payload = null;
@@ -966,26 +1018,36 @@
       init.body = payload;
     }
 
+    const viaNode = () => nodeRequest(method, url, headers, payload ? Buffer.from(payload, "utf8") : null);
+    const viaKernel = () => kernelForward(method, url, headers, payload, 30000);
+    const viaFallback = () => (hasNodeHttp() ? viaNode() : viaKernel());
+
     let resp;
-    if (CNB_VIA === "node") {
-      resp = await nodeRequest(method, url, headers, payload ? Buffer.from(payload, "utf8") : null);
+    if (CNB_VIA === "node" || CNB_VIA === "kernel") {
+      resp = CNB_VIA === "node" && hasNodeHttp() ? await viaNode() : await viaKernel();
     } else {
-      const res = await window.fetch(url, init);
-      resp = { status: res.status, text: await res.text() };
-      if (resp.status === 401) {
-        /* 换 Node 通道复核:同样 401 则问题在令牌(记住,不再重复试探);
-           不一样则说明 fetch 请求特征被区别对待,以后都走 Node 通道 */
+      try {
+        const res = await window.fetch(url, init);
+        resp = { status: res.status, text: await res.text() };
+      } catch (e) {
+        /* 跨域 / 网络层被拦:交给当前环境可用的回退通道 */
+        resp = await viaFallback();
+        CNB_VIA = hasNodeHttp() ? "node" : "kernel";
+      }
+      if (resp.status === 401 && CNB_VIA === "auto") {
+        /* 换回退通道复核:同样 401 则问题在令牌(记住,不再重复试探);
+           不一样则说明 fetch 请求特征被区别对待,以后都走回退通道 */
         try {
-          const alt = await nodeRequest(method, url, headers, payload ? Buffer.from(payload, "utf8") : null);
-          if (alt.status !== resp.status) {
+          const alt = await viaFallback();
+          if (alt.status !== resp.status || alt.text) {
             resp = alt;
-            CNB_VIA = "node";
-            console.info(`${NAME}:fetch 通道被拒但 Node 通道可用,后续博客园请求改走 Node 通道`);
+            CNB_VIA = hasNodeHttp() ? "node" : "kernel";
+            console.info(`${NAME}:fetch 通道被拒但回退通道可用,后续博客园请求改走回退通道`);
           } else {
             CNB_VIA = "fetch";
           }
         } catch (e) {
-          /* Node 通道不可用,保留 fetch 的结果 */
+          /* 回退通道不可用,保留 fetch 的结果 */
         }
       }
     }
@@ -1242,7 +1304,7 @@
    * 用户名和 MetaWeblog 访问令牌。
    * ============================================================ */
 
-  let META_RPC_VIA = "auto"; /* "auto" | "fetch" | "node" */
+  let META_RPC_VIA = "auto"; /* "auto" | "fetch" | "node" | "kernel" */
 
   function sanitizeMetaToken(input) {
     return String(input || "")
@@ -1407,28 +1469,31 @@
     if (!auth.endpoint) throw new Error("请填写 MetaWeblog 访问地址");
     const payload = xmlRpcCallXml(method, params);
     const headers = { "Content-Type": "text/xml; charset=utf-8", Accept: "text/xml" };
+    const viaNode = () => nodeRequest("POST", auth.endpoint, headers, Buffer.from(payload, "utf8"));
+    const viaKernel = () => kernelForward("POST", auth.endpoint, headers, payload, 30000);
+    const viaFallback = () => (hasNodeHttp() ? viaNode() : viaKernel());
     let response;
     const doFetch = async () => {
       const res = await window.fetch(auth.endpoint, { method: "POST", headers, body: payload });
       return { status: res.status, text: await res.text() };
     };
-    if (META_RPC_VIA === "node") {
-      response = await nodeRequest("POST", auth.endpoint, headers, Buffer.from(payload, "utf8"));
+    if (META_RPC_VIA === "node" || META_RPC_VIA === "kernel") {
+      response = META_RPC_VIA === "node" && hasNodeHttp() ? await viaNode() : await viaKernel();
     } else {
       try {
         response = await doFetch();
         if (response.status >= 400) {
-          const alt = await nodeRequest("POST", auth.endpoint, headers, Buffer.from(payload, "utf8"));
+          const alt = await viaFallback();
           if (alt.status !== response.status || alt.text) {
             response = alt;
-            META_RPC_VIA = "node";
+            META_RPC_VIA = hasNodeHttp() ? "node" : "kernel";
           }
         } else {
           META_RPC_VIA = "fetch";
         }
       } catch (e) {
-        response = await nodeRequest("POST", auth.endpoint, headers, Buffer.from(payload, "utf8"));
-        META_RPC_VIA = "node";
+        response = await viaFallback();
+        META_RPC_VIA = hasNodeHttp() ? "node" : "kernel";
       }
     }
     if (!response || response.status >= 400) throw metaAuthError(response && response.status, response && response.text);
@@ -1605,13 +1670,23 @@
     const url = `${CNB_WRITE_API}${path}`;
     const headers = { Authorization: `Bearer ${token}`, Accept: "application/json" };
     let res;
-    try {
-      /* 桌面端优先走 Node 通道:write.cnblogs.com 没给跨域头,浏览器的 fetch
-         会被 CORS 直接拦掉(拿不到状态码,只能当异常处理) */
-      res = await nodeRequest("GET", url, headers, null);
-    } catch (e) {
-      const r = await window.fetch(url, { method: "GET", headers });
-      res = { status: r.status, text: await r.text() };
+    if (hasNodeHttp()) {
+      try {
+        /* 桌面端优先走 Node 通道:write.cnblogs.com 没给跨域头,浏览器的 fetch
+           会被 CORS 直接拦掉(拿不到状态码,只能当异常处理) */
+        res = await nodeRequest("GET", url, headers, null);
+      } catch (e) {
+        const r = await window.fetch(url, { method: "GET", headers });
+        res = { status: r.status, text: await r.text() };
+      }
+    } else {
+      /* 移动端:先走内核转发(没有 CORS),内核也失败再退回 fetch */
+      try {
+        res = await kernelForward("GET", url, headers, null, 30000);
+      } catch (e) {
+        const r = await window.fetch(url, { method: "GET", headers });
+        res = { status: r.status, text: await r.text() };
+      }
     }
     if (res.status >= 400) throw new Error(`${res.status} ${String(res.text || "").slice(0, 120)}`.trim());
     try { return JSON.parse(res.text); } catch (e) { return null; }
@@ -1839,11 +1914,18 @@
 
   async function cnbProbeApi(authInput) {
     const auth = metaAuth(authInput);
+    const url = auth.endpoint || "https://rpc.cnblogs.com";
     try {
-      const res = await window.fetch(auth.endpoint || "https://rpc.cnblogs.com", { method: "GET" });
+      const res = await window.fetch(url, { method: "GET" });
       return { reachable: true, status: res.status };
     } catch (e) {
-      return { reachable: false, err: errText(e) };
+      /* 浏览器 fetch 被跨域拦下时,改由内核探测一次 */
+      try {
+        const res = await kernelForward("GET", url, {}, null, 20000);
+        return { reachable: true, status: res.status };
+      } catch (e2) {
+        return { reachable: false, err: errText(e2) };
+      }
     }
   }
 
