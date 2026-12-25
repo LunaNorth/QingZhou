@@ -2,7 +2,7 @@
     "name": "QingZhou",
     "author": "LunaNorth",
     "url": "https://github.com/LunaNorth/QingZhou",
-    "version": "1.0.5",
+    "version": "1.0.6",
     "minAppVersion": "3.3.3",
     "kernels": [
         "all"

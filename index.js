@@ -126,6 +126,7 @@
    *   hexoDeployCmd   部署命令,在博客根目录下执行
    *   hexoAutoDeploy  写完文章是否立刻执行部署
    *   hexoKeepFolder  是否按文档所在文件夹在文章目录下再建子目录
+   *   hexoShowTopFolder 保存位置里是否保留文档树最顶层那个「父文档」目录名
    *   hexoImageMode   本地图片怎么处理:repo / cnblogs / keep
    *   hexoMappings    docId → { file, dir, fileName, title, cats, tags, date, updatedAt }
    *                  dir / fileName 是发布时用户确认的「保存位置 / 文件名」,
@@ -141,6 +142,10 @@
     hexoDeployCmd: "deploy.bat",
     hexoAutoDeploy: true,
     hexoKeepFolder: true,
+    /* 保存位置是否带上文档树最顶层的那篇父文档:
+       它多半只是用来在思源里归类的壳(/Hexo博客/友人帐/随记/周末小记 里的「Hexo博客」),
+       博客上不想多套一层就关掉,保存位置变成 友人帐/随记 */
+    hexoShowTopFolder: true,
     /* 图片默认走 PicGo 上传到图床(和 Typora 那套一样):
        本地 assets 图 → 图床 URL,文档里的链接不动,只改发布出去的那份 */
     hexoImageMode: "picgo",
@@ -153,6 +158,9 @@
     /* 设置里的「常驻属性」总开关:关掉后既写不进 front-matter,
        发布弹窗的「笔记属性」里也不再显示那一截 */
     hexoFixedAttrsOn: true,
+    /* 更新文章时保留 .md 里插件不认识的字段(top / swiper_index / 自己加的场景配置…):
+       发布只改它负责的那几个键,其余原样留着。关掉就退回「整份重拼」的旧行为 */
+    hexoKeepManualFm: true,
   };
 
   /* 本地图片的处理方式(设置页分段控件 + 发布弹窗里的说明共用一份文案) */
@@ -169,6 +177,20 @@
     { value: "class", label: "换成类名" },
     { value: "keep", label: "保持原样" },
   ];
+
+  /* 清风视图(siyuan-lumina)同步的默认值:
+     qfDataDir    清风记录所在目录 / 文件,留空 = <工作空间>/data/storage/petal/siyuan-lumina
+     qfBlockTags  屏蔽标签(逗号分隔),带这些标签的笔记不进选择列表
+     qfSince      只同步这天(YYYY-MM-DD)之后的记录,留空 = 全部
+     qfWithImages 同步时带上图片(图片怎么上传跟「本地图片处理」那条设置走) */
+  const QF_DEFAULTS = {
+    qfDataDir: "",
+    qfBlockTags: "",
+    qfSince: "",
+    qfWithImages: true,
+  };
+  /* siyuan-lumina 的 saveData(RECORDS_STORAGE) 落盘时没带扩展名,两种都试一下 */
+  const QF_RECORD_NAMES = ["lumina-records", "lumina-records.json"];
 
   /* 自定义头像落在 <工作空间>/data/public/<插件名>/ 下 ——
      data/public 会被思源以 /public/ 暴露出来,而且它不是 assets(那是文档资源目录)。
@@ -220,6 +242,11 @@
           { key: "pat", type: "status", title: "MetaWeblog访问令牌",
             desc: "使用博客园 MetaWeblog 访问地址、用户名和访问令牌登录。令牌只保存在你的思源工作空间里,不会上传到任何第三方,以后无需重复创建。" },
         ] },
+        { title: "题图与高级选项(可选)", items: [
+          { key: "cnbPat", type: "text", wide: true, placeholder: "64 位个人访问令牌,留空即不启用",
+            title: "个人访问令牌(PAT)",
+            desc: "题图、置顶、访问权限、访问密码、Slug、站内分类这几项只存在于博客园的「后台接口」里,MetaWeblog 的博文结构体没有它们 —— 所以不填这枚令牌,上面那些选项点了也不会生效(正文照发)。到 account.cnblogs.com/settings/tokens 创建,权限勾上「发表随笔」;令牌只存在本机。" },
+        ] },
       ],
     },
     {
@@ -260,6 +287,11 @@
             title: "属性列表",
             desc: "这里加的属性和发布弹窗里「添加属性」加的写法一样,区别是它对每一篇都生效,不用逐篇填。值可以留空 —— 留空时发布弹窗里那一行显示成「没有值」,等哪篇要用再就地填。文档里自己写了同名属性时以文档为准。" },
         ] },
+        { title: "更新已有文章", items: [
+          { key: "hexoKeepManualFm", type: "toggle",
+            title: "保留文章里手写的字段",
+            desc: "更新一篇已经存在的文章时,只改插件负责的那几个键(title / author / tags / categories / cover / date 以及笔记属性里的自定义属性),文章里其它字段原样留着 —— 比如 top、swiper_index、你自己加的场景配置。关掉它就会按插件算出来的字段整份重写,那些字段会被冲掉。注意 cover 不受这个开关影响:它总是被写成一行的 cover: https://…,旧的 >- 折行会自动收敛过来。" },
+        ] },
         { title: "发布行为", items: [
           { key: "hexoImageMode", type: "select", options: HEXO_IMG_MODES,
             title: "本地图片处理",
@@ -279,6 +311,9 @@
           { key: "hexoKeepFolder", type: "toggle",
             title: "按文档所在文件夹建子目录",
             desc: "思源里的 /学习笔记/CSharp基础/xxx 会写成 文章目录/学习笔记/CSharp基础/xxx.md,和你现在的博客结构保持一致。" },
+          { key: "hexoShowTopFolder", type: "toggle",
+            title: "保存位置保留最顶层父文档",
+            desc: "打开时:/Hexo博客/友人帐/随记/周末小记 写成 文章目录/Hexo博客/友人帐/随记/周末小记.md。关掉就把文档树最顶上那篇父文档去掉,写成 文章目录/友人帐/随记/周末小记.md —— 那篇父文档多半只是用来在思源里归类的壳。只影响还没发布过的文档:已经发过的文章一律回到上次确认过的位置,文件不会被搬走;发布弹窗里也可以随时手改。" },
           { key: "hexoAssets", type: "text", placeholder: HEXO_ASSETS_DIR,
             title: "图片目录",
             desc: "仅在图片处理方式为「复制到博客仓库」时使用:图片落在这个目录,默认 source/images/qy。" },
@@ -300,6 +335,28 @@
         { title: "碎碎念数据", items: [
           { key: "luminaFile", type: "lumina", title: "lumina.yml",
             desc: "把博客 source/_data/lumina.yml 接进插件，之后「博客数据」那一页就能直接写碎碎念。" },
+        ] },
+        { title: "清风视图同步", items: [
+          { key: "qfDataDir", type: "qfpath",
+            title: "清风数据目录",
+            desc: "siyuan-lumina 的清风记录存在 <工作空间>/data/storage/petal/siyuan-lumina/lumina-records 里。留空会自动在当前工作空间里找；也可以直接填 siyuan-lumina 的插件目录（data/plugins/siyuan-lumina），插件会自己换算到 storage/petal 下。点「检测」可以确认现在读得到几条。" },
+          { key: "qfBlockTags", type: "qftags", wide: true, placeholder: "筑基, 每日打卡",
+            title: "屏蔽标签",
+            desc: "带这些标签的清风笔记不会出现在「从清风视图添加」的列表里，也就不会被同步到博客数据。点「选标签」直接从清风已有的标签里勾，也可以手写，多个用逗号隔开。留空 = 不屏蔽。标签本身只用来筛选，不会写进博客数据。时间轴里给某篇文档单独绑定过的标签不受这里影响 —— 那篇时间轴会照常接收（比如把 #筑基 屏蔽掉、只让它进「送给自己的礼物」）。" },
+          { key: "qfSince", type: "qfdate", title: "只同步这之后的记录",
+            desc: "早于这一天的清风笔记不进选择列表，避免把很久以前的记录一起搬过来。留空 = 从最早的记录开始。" },
+          { key: "qfWithImages", type: "toggle",
+            title: "同步时带上图片",
+            desc: "清风笔记里的图片会按「Hexo 博客 → 本地图片处理」那条设置处理：选图床就传到 PicGo，选博客园就传博客园图床，选复制就放进博客仓库 —— 和发布文章时完全同一条路。关掉就只同步文字与标签。" },
+        ] },
+      ],
+    },
+    {
+      key: "logs", icon: "iconClock", label: "时间轴设置",
+      groups: [
+        { title: "时间轴文档", items: [
+          { key: "logDoc", type: "logdoc", block: true, title: "时间轴文档",
+            desc: "可以添加好几篇，每篇对应博客上的一个时间线页面（比如「Lumina日志」「更新日志」）。文档第一行写 {% timeline 名字,orange %}，每条记录写成 <!-- timeline 时间 --> + 内容 + <!-- endtimeline -->，最后用 {% endtimeline %} 收尾。「时间轴」那一页顶部会列出这几篇，点哪个就编辑哪个；加一条、改一条都直接写回文档 —— 思源和插件两边看到的是同一份内容。每篇右边的「清风标签」可以绑定标签：这篇时间轴点「从清风添加」时就只收这些标签的碎碎念（比如「轻语时光」只收 #碎碎念，「送给自己的礼物」只收 #打卡）。" },
         ] },
       ],
     },
@@ -354,6 +411,19 @@
   /* 空态:图标 + 文案 */
   function lgEmpty(icon, text) {
     return `<div class="LightgardenEmpty">${lgIcon(icon, "LightgardenEmpty__icon")}<span>${escHtml(text)}</span></div>`;
+  }
+
+  /* 视图顶部的搜索条内容:碎碎念 / 时间轴共用。
+     外层的 .LightgardenViewSearch 由调用方的占位节点承担(方便 sticky 和隐藏),
+     这里只产出里面的图标 / 输入框 / 清除按钮。
+     清除按钮常驻 DOM,靠 input:placeholder-shown 控制显隐 ——
+     这样打字时不用重画整条,焦点和光标位置都不会丢 */
+  function lgSearchBar(prefix, value, placeholder) {
+    return `<span class="LightgardenViewSearch__icon">${lgIcon("iconSearch")}</span>
+      <input type="text" class="LightgardenViewSearch__input" data-role="${prefix}-search"
+             value="${escHtml(value || "")}" placeholder="${escHtml(placeholder || "搜索")}"
+             spellcheck="false" autocomplete="off">
+      <button type="button" class="LightgardenViewSearch__clear" data-role="${prefix}-search-clear" title="清除">${lgIcon("iconClose")}</button>`;
   }
 
   /* 头像占位:中文取首字、英文取首字母(大写)。
@@ -480,10 +550,218 @@
     }
   }
 
+  /* 思源内核转发(/api/network/forwardProxy):鸿蒙 / 移动端 WebView 里没有
+     Node 的 require("https") 与 Buffer,而博客园接口没有 CORS 头,浏览器
+     fetch 会被直接拦下。交给思源内核代为发起请求并拿回 status / 文本。
+     只用于纯文本请求体(JSON / XML),二进制走 MetaWeblog 的 base64 文本;
+     下载题图这种要拿原始字节的场景由 kernelForwardBytes 单独按 base64 取。 */
+  async function kernelForwardRaw(method, url, headers, bodyText, timeout, responseEncoding) {
+    const h = Object.assign({}, headers || {});
+    const contentType = h["Content-Type"] || h["content-type"] || "";
+    const arg = {
+      url: String(url),
+      method: String(method || "GET").toUpperCase(),
+      timeout: timeout || 30000,
+      contentType: contentType,
+      headers: h,
+    };
+    if (responseEncoding) arg.responseEncoding = String(responseEncoding);
+    if (bodyText != null) arg.payload = String(bodyText);
+    const res = await fetchSyncPost("/api/network/forwardProxy", arg);
+    if (!res || res.code !== 0) {
+      throw new Error((res && res.msg) || "思源内核转发请求失败");
+    }
+    const data = res.data || {};
+    return {
+      status: Number(data.status) || 0,
+      body: data.body == null ? "" : String(data.body),
+      bodyEncoding: String(data.bodyEncoding || ""),
+    };
+  }
+
+  function base64ToBytes(text) {
+    const bin = atob(String(text || ""));
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return bytes;
+  }
+
+  /* 返回结构与 nodeRequest 对齐:{ status, text }。
+     非文本响应内核会以 base64 回传,这里按 UTF-8 还原成文本。 */
+  async function kernelForward(method, url, headers, bodyText, timeout) {
+    const raw = await kernelForwardRaw(method, url, headers, bodyText, timeout, "");
+    let text = raw.body;
+    if (raw.bodyEncoding === "base64" || raw.bodyEncoding === "base64-std") {
+      try {
+        text = new TextDecoder("utf-8").decode(base64ToBytes(text));
+      } catch (e) { /* 保持原样 */ }
+    }
+    return { status: raw.status, text: text };
+  }
+
+  /* 图片等二进制下载:明确让内核按 base64 回传,避免把图片字节当文本解码弄坏 */
+  async function kernelForwardBytes(url, timeout) {
+    const raw = await kernelForwardRaw(
+      "GET",
+      url,
+      { "Accept": "image/avif,image/webp,image/*,*/*;q=0.8" },
+      null,
+      timeout || 30000,
+      "base64"
+    );
+    if (raw.status < 200 || raw.status >= 300) {
+      throw new Error(`图片下载失败:HTTP ${raw.status || 0}`);
+    }
+    if (raw.bodyEncoding !== "base64" && raw.bodyEncoding !== "base64-std") {
+      throw new Error("思源内核未按 base64 返回图片内容");
+    }
+    const bytes = base64ToBytes(raw.body);
+    if (!bytes.length) throw new Error("图片内容是空的");
+    return bytes;
+  }
+
+  /* 抹掉正文里的零宽字符。
+     思源在「软换行后接图片」这类位置会留下 U+200B(零宽空格)、少量场景还有
+     U+200C / U+200D,它们肉眼看不见,但会自己占一个文本行盒 —— 到博客上就是
+     文字和图片之间凭空多出一整行空白(实测 40px,清掉后 6px)。
+     这些码位在正文里没有正当用途,导出时统一删掉,免得每篇手动清。 */
+  const INVISIBLE_MARKS = /[\u200b\u200c\u200d\ufeff]/g;
+
+  function stripInvisibleMarks(md) {
+    return String(md == null ? "" : md).replace(INVISIBLE_MARKS, "");
+  }
+
+  /* 按行套清洗函数,但跳过 ``` / ~~~ 围栏代码块里的内容 —— 那里是示例代码,一个字都不能动 */
+  function mapOutsideFences(md, fn) {
+    let inFence = false;
+    return String(md == null ? "" : md).split(/\r?\n/).map((line) => {
+      if (/^\s*(```|~~~)/.test(line)) { inFence = !inFence; return line; }
+      return inFence ? line : fn(line);
+    }).join("\n");
+  }
+
+  /* 把被思源拆散的行内加粗重新合回一段。
+     一句「加粗里夹着行内代码」的话,思源存的是多个行内标记(strong / strong code),
+     导出 Markdown 时每个标记各自套一对 **,拼出来就是:
+       **先 ****`From`** ** 后 ****`To`**，
+     两对 ** 撞在一起,博客端的 marked 认不出,干脆把星号原样印出来 ——
+     提示块里就冒出一排 `**`,和思源里看到的完全两样。
+     这里逐行扫一遍:相邻两段加粗之间只剩空白、且其中一段只是一枚行内代码时,
+     把这几对 ** 合回一整段加粗,变成 **先 `From` 后 `To`**,与思源渲染一致。 */
+  function mergeSplitStrong(md) {
+    const src = String(md == null ? "" : md);
+    if (src.indexOf("**") < 0 || src.indexOf("`") < 0) return src;
+
+    return mapOutsideFences(src, (line) => {
+      if (line.indexOf("**") < 0 || line.indexOf("`") < 0) return line;
+
+      /* 行内代码先换成占位符,里面的字符不再参与 ** 配对 */
+      const codes = [];
+      const masked = line.replace(/`[^`\n]+`/g, (m) => `\u0000${codes.push(m) - 1}\u0000`);
+
+      /* 扫出所有 ** 的位置,按出现顺序两两配对(开 / 闭) */
+      const marks = [];
+      for (let i = 0; i < masked.length - 1; i++) {
+        if (masked[i] === "*" && masked[i + 1] === "*") { marks.push(i); i++; }
+      }
+      if (marks.length < 4 || marks.length % 2) return line;
+
+      const pairs = [];
+      for (let i = 0; i < marks.length; i += 2) {
+        pairs.push({ open: marks[i], close: marks[i + 1], inner: masked.slice(marks[i] + 2, marks[i + 1]) });
+      }
+
+      /* 只包着一枚行内代码的加粗段 = 思源拆出来的碎片 */
+      const codeOnly = (s) => /^\u0000\d+\u0000$/.test(s.trim());
+
+      /* 相邻两段之间只剩空白,且至少有一段是代码碎片 → 并成一组 */
+      const groups = [];
+      for (const p of pairs) {
+        const g = groups[groups.length - 1];
+        const gap = g ? masked.slice(g[g.length - 1].close + 2, p.open) : "";
+        if (g && !gap.trim() && (codeOnly(g[g.length - 1].inner) || codeOnly(p.inner))) g.push(p);
+        else groups.push([p]);
+      }
+      /* 一对都没并上,说明是普通行文,原样返回 */
+      if (groups.length === pairs.length) return line;
+
+      let out = "";
+      let pos = 0;
+      for (const g of groups) {
+        out += masked.slice(pos, g[0].open) + "**";
+        for (let i = 0; i < g.length; i++) {
+          if (i) {
+            /* 段间那个空格:紧跟在代码碎片后面的多半是 Lute 自己补的(丢掉),
+               其它位置的是原文的间隔,合并后要留一个,否则文字会和代码粘在一起 */
+            const prev = g[i - 1].inner;
+            const cur = g[i].inner;
+            const gap = masked.slice(g[i - 1].close + 2, g[i].open);
+            if (gap && !/\s$/.test(prev) && !/^\s/.test(cur)) {
+              const glue = codeOnly(prev) && /^[，。；：、！？）》」』”’…—,.!?;:)\]}%]/.test(cur);
+              if (!glue) out += " ";
+            }
+          }
+          out += g[i].inner;
+        }
+        out += "**";
+        pos = g[g.length - 1].close + 2;
+      }
+      out += masked.slice(pos);
+      return out.replace(/\u0000(\d+)\u0000/g, (m, i) => codes[Number(i)]);
+    });
+  }
+
+  /* marked 认加粗有个死角: ** 后面直接跟反引号(或收尾的 ** 前面就是反引号),
+     而紧挨着的上一个字符又是中文标点 / 汉字时,它不认为这是加粗,把星号原样印出来。
+     思源里「整句加粗、句首或句尾正好是行内代码」正好长这样:
+       RequestNavigate 的结果是: **`MainRegion` 这个区域内显示的东西变了**。
+     这种情况把这对 ** 换成 <strong> 标签 —— 渲染结果完全一样,
+     也不用再赌 marked 的边界判断。只在真会翻车时才换,普通加粗仍留 **。 */
+  const ASCII_PUNCT = /[\s!-\/:-@\[-`{-~]/;
+
+  function htmlifyRiskyStrong(md) {
+    const src = String(md == null ? "" : md);
+    if (src.indexOf("**") < 0 || src.indexOf("`") < 0) return src;
+
+    return mapOutsideFences(src, (line) => {
+      if (line.indexOf("**") < 0 || line.indexOf("`") < 0) return line;
+
+      const codes = [];
+      const masked = line.replace(/`[^`\n]+`/g, (m) => `\u0000${codes.push(m) - 1}\u0000`);
+
+      const marks = [];
+      for (let i = 0; i < masked.length - 1; i++) {
+        if (masked[i] === "*" && masked[i + 1] === "*") { marks.push(i); i++; }
+      }
+      if (marks.length < 2 || marks.length % 2) return line;
+
+      let out = "";
+      let pos = 0;
+      let touched = false;
+      for (let i = 0; i < marks.length; i += 2) {
+        const open = marks[i];
+        const close = marks[i + 1];
+        const inner = masked.slice(open + 2, close);
+        /* 加粗以代码开场 / 收尾,且前面是汉字或中文标点 → 换标签 */
+        const risky = (open === 0 || ASCII_PUNCT.test(masked[open - 1]))
+          ? false
+          : (/^\u0000\d+\u0000/.test(inner) || /\u0000\d+\u0000$/.test(inner));
+        out += masked.slice(pos, open) + (risky ? "<strong>" : "**") + inner + (risky ? "</strong>" : "**");
+        if (risky) touched = true;
+        pos = close + 2;
+      }
+      out += masked.slice(pos);
+      if (!touched) return line;
+      return out.replace(/\u0000(\d+)\u0000/g, (m, i) => codes[Number(i)]);
+    });
+  }
+
   /* 文档 → Markdown。
      yfm=false 去掉 YAML 头、addTitle=false 不自动加一级标题 —— 博客园的
      标题单独填,正文里再放一个同名 H1 会重复。
-     老版本内核不认识这两个参数,会忽略并按配置导出,所以这里再兜底清洗一次。 */
+     老版本内核不认识这两个参数,会忽略并按配置导出,所以这里再兜底清洗一次。
+     另外思源的导出会把文档的题头图(title-img)当成正文第一张图一起带出来,
+     发布到博客前要把它摘掉(见 stripExportedTitleImage)。 */
   async function exportDocMarkdown(docId) {
     const data = await kernelJson("/api/export/exportMdContent", {
       id: docId,
@@ -493,7 +771,14 @@
     if (!data || typeof data.content !== "string") {
       throw new Error("导出 Markdown 失败:内核响应缺少 content");
     }
-    return { hPath: data.hPath || "", content: stripYfm(data.content) };
+    /* 查一次文档属性拿题头图地址(读不到就按没有题头图处理,不连累导出) */
+    const meta = await loadDocAttrsSafe(docId).catch(() => null);
+    let md = stripInvisibleMarks(stripYfm(data.content));
+    md = stripExportedTitleImage(md, meta ? meta.titleImg : "");
+    return {
+      hPath: data.hPath || "",
+      content: htmlifyRiskyStrong(mergeSplitStrong(md)),
+    };
   }
 
   /* 兜底:去掉内核可能带上的 YAML 头(--- ... ---)与开头的同名一级标题 */
@@ -502,6 +787,65 @@
     const m = out.match(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---\r?\n?/);
     if (m) out = out.slice(m[0].length);
     return out.replace(/^\s+/, "");
+  }
+
+  /* 图片地址归一化:去尖括号 / 引号、解码 %xx 与 HTML 实体、去掉开头的 ./ 或 /,
+     好让 title-img 里的 assets/x.png 和导出内容里的 /assets/x.png 或
+     %E4%B8%AD… 这种 URL 编码写法能对成同一张图 */
+  function titleImageKey(url) {
+    let s = String(url == null ? "" : url).trim();
+    if (!s) return "";
+    s = s.replace(/&amp;/gi, "&")
+      .replace(/&quot;|&#34;|&#x22;/gi, '"')
+      .replace(/&#39;|&#x27;/gi, "'")
+      .trim()
+      .replace(/^<|>$/g, "")
+      .replace(/\s+(?:"[^"]*"|'[^']*')$/, "")
+      .replace(/\\([()])/g, "$1");
+    try { s = decodeURIComponent(s); } catch (e) { /* 保持原样 */ }
+    return s.replace(/^\.?\//, "").replace(/^\/+/, "").trim();
+  }
+
+  /* 思源的 exportMdContent 会把文档题头图(title-img)当成正文第一张图一起导出:
+       ![image](assets/xxx.webp)
+       (空行)
+       正文…
+     这张图只是文档的封面装饰,不该出现在发布出去的正文里。
+     只摘开头这一行,且必须和 title-img 是同一张图才摘 —— 正文里自己插的图不动。 */
+  function stripExportedTitleImage(md, titleImg) {
+    const src = String(md == null ? "" : md);
+    const want = titleImageKey(titleImg);
+    if (!want) return src;
+    const m = /^[ \t]*!\[[^\]\r\n]*\]\(((?:[^()\r\n\\]|\\.)+)\)[ \t]*(?:\r?\n|$)/.exec(src);
+    if (!m) return src;
+    if (titleImageKey(m[1]) !== want) return src;
+    return src.slice(m[0].length).replace(/^(?:[ \t]*\r?\n)+/, "");
+  }
+
+  /* 时间线标签的行尾空白清理 —— 只用在写进博客仓库之前。
+   *
+   * butterfly 的 timeline 标签解析器(themes/butterfly/scripts/tag/timeline.js)是这么写的:
+   *   /<!--\s*timeline\s*(?<title>.*?)\s*-->\n(?<content>[\s\S]*?)<!--\s*endtimeline\s*-->/
+   * 注意 `-->\n` —— 开标签后面必须紧跟一个换行,中间连空格都不许有。
+   *
+   * 而思源里「标签行 + 内容」常常在同一个段落里(段落内软换行),导出 Markdown 时
+   * 软换行会写成「行尾两个空格 + 换行」,于是文件里是 `-->  \n`。
+   * 结果就是主题一条都匹配不上:页面上只剩个标题,条目全没了。
+   *
+   * 所以落盘前把 `<!-- timeline ... -->` / `<!-- endtimeline -->` 这两类行的行尾空白清掉;
+   * 内容行不动 —— 那两个空格是多行内容要的换行,去掉的话几行会粘成一段。
+   */
+  function tightenTimelineTag(md) {
+    const lines = String(md == null ? "" : md).split(/\r?\n/);
+    let inside = false;
+    for (let i = 0; i < lines.length; i++) {
+      const t = lines[i].trim();
+      if (/^\{%\s*timeline\b/.test(t)) { inside = true; continue; }
+      if (/^\{%\s*endtimeline\s*%\}$/.test(t)) { inside = false; continue; }
+      if (!inside) continue;
+      if (/^<!--\s*(?:end)?timeline[\s\S]*-->$/.test(t)) lines[i] = t;
+    }
+    return lines.join("\n");
   }
 
   /* ============================================================
@@ -821,7 +1165,33 @@
     });
     /* 其余自定义属性原样带上(abbrlink 之类),发布时跟在 cover 后面写进 front-matter */
     out.extras = extraDocAttrs(attrs);
+    /* 文档题头图(title-img):发布弹窗 cover 行的「用题头图」按钮靠它 */
+    out.titleImg = docTitleImageUrl(attrs);
     return out;
+  }
+
+  /* ============================================================
+   * 文档题头图(title-img)→ 能拿来当封面的图片地址
+   *
+   * 思源把「题头图」存在文档块的 title-img 属性里,值是 CSS:
+   *   background-image:url("assets/xxx.jpg");object-position:center 24.77%
+   * 早期 / 别的插件写进去的值里引号还带着 HTML 实体(&quot;),先还原再取 url()。
+   * 用渐变画出来的题头图(linear-gradient…)没有图片文件,返回空 ——
+   * 发布弹窗里也就不会出现「用题头图」按钮。
+   * 只认两种去处:工作空间里的本地资源(assets/… 或 /assets/…)与 http(s) 地址。
+   * ============================================================ */
+  function docTitleImageUrl(attrs) {
+    const raw = String((attrs && attrs["title-img"]) || "").trim();
+    if (!raw) return "";
+    const css = raw
+      .replace(/&amp;/gi, "&")
+      .replace(/&quot;|&#34;|&#x22;/gi, '"')
+      .replace(/&#39;|&#x27;/gi, "'");
+    const m = /background-image\s*:\s*url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\s*\)/i.exec(css);
+    const url = m ? String(m[1] || m[2] || m[3] || "").trim() : "";
+    if (!url || /^(data:|file:|javascript:)/i.test(url)) return "";
+    if (!toAssetPath(url) && !/^https?:\/\//i.test(url)) return "";
+    return url;
   }
 
   /* 读笔记属性 + 一次重试。内核偶尔会因为正忙(SQL 锁 / 索引重建)回不来,
@@ -917,8 +1287,25 @@
      浏览器的 fetch 与官方客户端的 node-fetch 请求特征不同(Electron 会多带
      Origin / Sec-Fetch-* 头、UA 与 TLS 指纹也不一样)。若 fetch 拿到 401,
      自动改用 Node 的 https 模块按官方客户端的方式重试一次;哪条通道打通就
-     记住它,后续请求直接走。桌面端 nodeIntegration 开着,require 可用。 */
-  let CNB_VIA = "auto"; /* "auto" | "fetch" | "node" */
+     记住它,后续请求直接走。桌面端 nodeIntegration 开着,require 可用;
+     鸿蒙 / 移动端没有 Node,回退到思源内核转发(kernel)。 */
+  let CNB_VIA = "auto"; /* "auto" | "fetch" | "node" | "kernel" */
+
+  /* 当前环境能不能用 Node 的 https 模块。桌面端(Electron)有;移动端 /
+     浏览器访问内核时没有,有 Buffer 也不够,所以两个都要探。结果缓存,
+     避免每次请求都试探一遍。 */
+  let NODE_HTTP_OK = null;
+  function hasNodeHttp() {
+    if (NODE_HTTP_OK !== null) return NODE_HTTP_OK;
+    NODE_HTTP_OK = false;
+    if (typeof Buffer !== "undefined" && typeof require === "function") {
+      try {
+        const https = require("https");
+        NODE_HTTP_OK = !!(https && typeof https.request === "function");
+      } catch (e) { /* 没有 Node 模块 */ }
+    }
+    return NODE_HTTP_OK;
+  }
 
   function nodeRequest(method, url, headers, bodyBuf) {
     return new Promise((resolve, reject) => {
@@ -955,7 +1342,8 @@
     });
   }
 
-  /* 统一请求(JSON):fetch 拿到 401 时用 Node 通道复核一次 */
+  /* 统一请求(JSON):fetch 不行(401 或跨域被拦)时按环境回退 ——
+     桌面端走 Node https,没有 Node 的移动端走思源内核转发 */
   async function cnbRequest(method, url, pat, body) {
     const headers = cnbAuthHeaders(pat);
     let payload = null;
@@ -966,26 +1354,36 @@
       init.body = payload;
     }
 
+    const viaNode = () => nodeRequest(method, url, headers, payload ? Buffer.from(payload, "utf8") : null);
+    const viaKernel = () => kernelForward(method, url, headers, payload, 30000);
+    const viaFallback = () => (hasNodeHttp() ? viaNode() : viaKernel());
+
     let resp;
-    if (CNB_VIA === "node") {
-      resp = await nodeRequest(method, url, headers, payload ? Buffer.from(payload, "utf8") : null);
+    if (CNB_VIA === "node" || CNB_VIA === "kernel") {
+      resp = CNB_VIA === "node" && hasNodeHttp() ? await viaNode() : await viaKernel();
     } else {
-      const res = await window.fetch(url, init);
-      resp = { status: res.status, text: await res.text() };
-      if (resp.status === 401) {
-        /* 换 Node 通道复核:同样 401 则问题在令牌(记住,不再重复试探);
-           不一样则说明 fetch 请求特征被区别对待,以后都走 Node 通道 */
+      try {
+        const res = await window.fetch(url, init);
+        resp = { status: res.status, text: await res.text() };
+      } catch (e) {
+        /* 跨域 / 网络层被拦:交给当前环境可用的回退通道 */
+        resp = await viaFallback();
+        CNB_VIA = hasNodeHttp() ? "node" : "kernel";
+      }
+      if (resp.status === 401 && CNB_VIA === "auto") {
+        /* 换回退通道复核:同样 401 则问题在令牌(记住,不再重复试探);
+           不一样则说明 fetch 请求特征被区别对待,以后都走回退通道 */
         try {
-          const alt = await nodeRequest(method, url, headers, payload ? Buffer.from(payload, "utf8") : null);
-          if (alt.status !== resp.status) {
+          const alt = await viaFallback();
+          if (alt.status !== resp.status || alt.text) {
             resp = alt;
-            CNB_VIA = "node";
-            console.info(`${NAME}:fetch 通道被拒但 Node 通道可用,后续博客园请求改走 Node 通道`);
+            CNB_VIA = hasNodeHttp() ? "node" : "kernel";
+            console.info(`${NAME}:fetch 通道被拒但回退通道可用,后续博客园请求改走回退通道`);
           } else {
             CNB_VIA = "fetch";
           }
         } catch (e) {
-          /* Node 通道不可用,保留 fetch 的结果 */
+          /* 回退通道不可用,保留 fetch 的结果 */
         }
       }
     }
@@ -1004,6 +1402,22 @@
 
   async function cnbGetJson(url, pat) {
     return JSON.parse(await cnbRequest("GET", url, pat));
+  }
+
+  /* —— 博客园「后台接口」通道(write.cnblogs.com/api) ——
+     官方 VSCode 客户端(cnblogs/vscode-cnb)走的就是这条:把整份 Post 对象
+     直接 POST /posts,题图(featuredImage)、置顶(isPinned)、访问权限
+     (accessPermission)、Slug(entryName)全在对象里。
+     MetaWeblog 的博文结构体没有这些字段,所以只有填了 PAT 的用户才用得上它
+     (见 QingZhou 的 _syncCnblogsExtras)。 */
+  async function cnbBackendGetPost(pat, postId) {
+    const dto = await cnbGetJson(`${API_WRITE}/posts/${postId}`, pat);
+    return (dto && (dto.blogPost || dto.BlogPost)) || null;
+  }
+
+  async function cnbBackendSavePost(pat, post) {
+    const text = await cnbRequest("POST", `${API_WRITE}/posts`, pat, post);
+    return text ? JSON.parse(text) : null;
   }
 
   /* 头像:MetaWeblog 返回的 blog 对象里根本没有头像字段,只能另想办法。
@@ -1242,7 +1656,7 @@
    * 用户名和 MetaWeblog 访问令牌。
    * ============================================================ */
 
-  let META_RPC_VIA = "auto"; /* "auto" | "fetch" | "node" */
+  let META_RPC_VIA = "auto"; /* "auto" | "fetch" | "node" | "kernel" */
 
   function sanitizeMetaToken(input) {
     return String(input || "")
@@ -1407,28 +1821,31 @@
     if (!auth.endpoint) throw new Error("请填写 MetaWeblog 访问地址");
     const payload = xmlRpcCallXml(method, params);
     const headers = { "Content-Type": "text/xml; charset=utf-8", Accept: "text/xml" };
+    const viaNode = () => nodeRequest("POST", auth.endpoint, headers, Buffer.from(payload, "utf8"));
+    const viaKernel = () => kernelForward("POST", auth.endpoint, headers, payload, 30000);
+    const viaFallback = () => (hasNodeHttp() ? viaNode() : viaKernel());
     let response;
     const doFetch = async () => {
       const res = await window.fetch(auth.endpoint, { method: "POST", headers, body: payload });
       return { status: res.status, text: await res.text() };
     };
-    if (META_RPC_VIA === "node") {
-      response = await nodeRequest("POST", auth.endpoint, headers, Buffer.from(payload, "utf8"));
+    if (META_RPC_VIA === "node" || META_RPC_VIA === "kernel") {
+      response = META_RPC_VIA === "node" && hasNodeHttp() ? await viaNode() : await viaKernel();
     } else {
       try {
         response = await doFetch();
         if (response.status >= 400) {
-          const alt = await nodeRequest("POST", auth.endpoint, headers, Buffer.from(payload, "utf8"));
+          const alt = await viaFallback();
           if (alt.status !== response.status || alt.text) {
             response = alt;
-            META_RPC_VIA = "node";
+            META_RPC_VIA = hasNodeHttp() ? "node" : "kernel";
           }
         } else {
           META_RPC_VIA = "fetch";
         }
       } catch (e) {
-        response = await nodeRequest("POST", auth.endpoint, headers, Buffer.from(payload, "utf8"));
-        META_RPC_VIA = "node";
+        response = await viaFallback();
+        META_RPC_VIA = hasNodeHttp() ? "node" : "kernel";
       }
     }
     if (!response || response.status >= 400) throw metaAuthError(response && response.status, response && response.text);
@@ -1597,21 +2014,31 @@
       .map((name) => ({ id: name, name }));
   }
 
-  /* 写后台 REST 接口(合集只有这一支能读)。默认走 Node 通道避开 CORS,
-     没有 Node 通道时退回 fetch;请求失败一律交给调用方降级 */
+  /* 写后台 REST 接口(合集只有这一支能读)。有 Node 走 Node 通道避开 CORS,
+     没有 Node 的移动端走思源内核转发;请求失败一律交给调用方降级 */
   const CNB_WRITE_API = "https://write.cnblogs.com/api";
 
   async function cnbRestJson(path, token) {
     const url = `${CNB_WRITE_API}${path}`;
     const headers = { Authorization: `Bearer ${token}`, Accept: "application/json" };
     let res;
-    try {
-      /* 桌面端优先走 Node 通道:write.cnblogs.com 没给跨域头,浏览器的 fetch
-         会被 CORS 直接拦掉(拿不到状态码,只能当异常处理) */
-      res = await nodeRequest("GET", url, headers, null);
-    } catch (e) {
-      const r = await window.fetch(url, { method: "GET", headers });
-      res = { status: r.status, text: await r.text() };
+    if (hasNodeHttp()) {
+      try {
+        /* 桌面端优先走 Node 通道:write.cnblogs.com 没给跨域头,浏览器的 fetch
+           会被 CORS 直接拦掉(拿不到状态码,只能当异常处理) */
+        res = await nodeRequest("GET", url, headers, null);
+      } catch (e) {
+        const r = await window.fetch(url, { method: "GET", headers });
+        res = { status: r.status, text: await r.text() };
+      }
+    } else {
+      /* 移动端:先走内核转发(没有 CORS),内核也失败再退回 fetch */
+      try {
+        res = await kernelForward("GET", url, headers, null, 30000);
+      } catch (e) {
+        const r = await window.fetch(url, { method: "GET", headers });
+        res = { status: r.status, text: await r.text() };
+      }
     }
     if (res.status >= 400) throw new Error(`${res.status} ${String(res.text || "").slice(0, 120)}`.trim());
     try { return JSON.parse(res.text); } catch (e) { return null; }
@@ -1839,11 +2266,18 @@
 
   async function cnbProbeApi(authInput) {
     const auth = metaAuth(authInput);
+    const url = auth.endpoint || "https://rpc.cnblogs.com";
     try {
-      const res = await window.fetch(auth.endpoint || "https://rpc.cnblogs.com", { method: "GET" });
+      const res = await window.fetch(url, { method: "GET" });
       return { reachable: true, status: res.status };
     } catch (e) {
-      return { reachable: false, err: errText(e) };
+      /* 浏览器 fetch 被跨域拦下时,改由内核探测一次 */
+      try {
+        const res = await kernelForward("GET", url, {}, null, 20000);
+        return { reachable: true, status: res.status };
+      } catch (e2) {
+        return { reachable: false, err: errText(e2) };
+      }
     }
   }
 
@@ -1861,6 +2295,175 @@
   function extMime(path) {
     const m = String(path).toLowerCase().match(/\.([a-z0-9]+)(?:$|\?|#)/);
     return m && IMG_MIME[m[1]] ? { ext: m[1], mime: IMG_MIME[m[1]] } : null;
+  }
+
+  /* 博客园后台的题图字段(featuredImage)只收 jpg / jpeg / png / gif 地址。
+     Hexo 用博客园图床时封面常是 .webp,直接写过去会被 400「无效的图片 Url」
+     拒掉(题图落不下,连置顶 / Slug 这些高级选项也会被同一次保存连累)。
+     所以在写后台之前先认一下后缀:遇到不支持的图片格式,下载 → 转 PNG → 传图床。 */
+  const CNB_COVER_OK_EXT = new Set(["jpg", "jpeg", "png", "gif"]);
+
+  function cnbCoverExt(url) {
+    const raw = String(url || "").trim();
+    if (!raw) return "";
+    if (/^data:image\//i.test(raw)) {
+      const m = raw.match(/^data:image\/([a-z0-9.+-]+)/i);
+      return m ? m[1].toLowerCase().replace(/^x-/, "") : "";
+    }
+    try {
+      const path = decodeURIComponent(new URL(raw, "https://local.invalid/").pathname || "");
+      const m = path.toLowerCase().match(/\.([a-z0-9]+)$/);
+      return m ? m[1] : "";
+    } catch (e) {
+      const m = raw.split(/[?#]/)[0].toLowerCase().match(/\.([a-z0-9]+)$/);
+      return m ? m[1] : "";
+    }
+  }
+
+  function cnbCoverNeedsConvert(url) {
+    const ext = cnbCoverExt(url);
+    return !!ext && !!IMG_MIME[ext] && !CNB_COVER_OK_EXT.has(ext);
+  }
+
+  /* Node 通道下载原始字节:window.fetch 被跨域拦住时兜底。
+     注意不能复用 nodeRequest —— 那边按 utf8 文本收包,会把图片字节弄坏。 */
+  function nodeImageBytes(url, redirects) {
+    return new Promise((resolve, reject) => {
+      let mod;
+      try {
+        mod = require(/^http:\/\//i.test(url) ? "http" : "https");
+      } catch (e) {
+        reject(new Error("Node 网络模块不可用"));
+        return;
+      }
+      const req = mod.get(url, {
+        headers: { "Accept": "image/avif,image/webp,image/*,*/*;q=0.8", "User-Agent": "Mozilla/5.0" },
+      }, (res) => {
+        if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && redirects < 5) {
+          res.resume();
+          const next = new URL(res.headers.location, url).href;
+          resolve(nodeImageBytes(next, redirects + 1));
+          return;
+        }
+        if (res.statusCode < 200 || res.statusCode >= 300) {
+          res.resume();
+          reject(new Error(`图片下载失败:HTTP ${res.statusCode}`));
+          return;
+        }
+        const chunks = [];
+        let size = 0;
+        res.on("data", (chunk) => {
+          size += chunk.length;
+          if (size > 32 * 1024 * 1024) {
+            req.destroy(new Error("图片超过 32 MB"));
+            return;
+          }
+          chunks.push(chunk);
+        });
+        res.on("end", () => {
+          const buf = Buffer.concat(chunks);
+          if (!buf.length) {
+            reject(new Error("图片内容是空的"));
+            return;
+          }
+          resolve(new Uint8Array(buf));
+        });
+        res.on("error", reject);
+      });
+      req.setTimeout(30000, () => req.destroy(new Error("图片下载超时(30 秒)")));
+      req.on("error", reject);
+    });
+  }
+
+  async function downloadImageBytes(url) {
+    let fetchError = "";
+    try {
+      const res = await window.fetch(url, { method: "GET", credentials: "omit" });
+      if (res.ok) {
+        const buf = await res.arrayBuffer();
+        if (buf && buf.byteLength) return new Uint8Array(buf);
+      }
+      fetchError = `HTTP ${res.status}`;
+    } catch (e) {
+      fetchError = errText(e);
+    }
+    try {
+      if (hasNodeHttp()) return await nodeImageBytes(url, 0);
+      return await kernelForwardBytes(url, 30000);
+    } catch (e) {
+      /* 两条通道都失败时把原因都带上,不让人只看到一句「Node 不可用」 */
+      const browserPart = fetchError ? `浏览器通道 ${fetchError};` : "";
+      throw new Error(`图片下载失败(${browserPart}${errText(e)})`);
+    }
+  }
+
+  /* 图片字节 → 画到画布 → 导出 PNG。封面展示尺寸不大,最长边收到 1920,
+     既保住清晰度,也避免把很大的原图转成 PNG 后体积失控。 */
+  async function rasterizeCoverImage(bytes, mime) {
+    const blob = new Blob([bytes], { type: mime || "application/octet-stream" });
+    let src = null;
+    let objectUrl = "";
+    try {
+      if (typeof createImageBitmap === "function") {
+        try {
+          src = await createImageBitmap(blob);
+        } catch (e) {
+          src = null;
+        }
+      }
+      if (!src) {
+        if (typeof Image === "undefined" || typeof URL === "undefined") {
+          throw new Error("当前环境不能转码图片");
+        }
+        objectUrl = URL.createObjectURL(blob);
+        src = await new Promise((resolve, reject) => {
+          const img = new Image();
+          img.onload = () => resolve(img);
+          img.onerror = () => reject(new Error("图片解码失败"));
+          img.src = objectUrl;
+        });
+      }
+      const sw = Number(src.width || src.naturalWidth || 0);
+      const sh = Number(src.height || src.naturalHeight || 0);
+      if (!sw || !sh) throw new Error("图片尺寸无效");
+      const scale = Math.min(1, 1920 / Math.max(sw, sh));
+      const w = Math.max(1, Math.round(sw * scale));
+      const h = Math.max(1, Math.round(sh * scale));
+      let out = null;
+      if (typeof OffscreenCanvas !== "undefined") {
+        const canvas = new OffscreenCanvas(w, h);
+        const ctx = canvas.getContext("2d");
+        if (!ctx) throw new Error("当前环境不能创建画布");
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(src, 0, 0, w, h);
+        out = await canvas.convertToBlob({ type: "image/png" });
+      } else if (typeof document !== "undefined") {
+        const canvas = document.createElement("canvas");
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) throw new Error("当前环境不能创建画布");
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(src, 0, 0, w, h);
+        out = await new Promise((resolve, reject) => {
+          canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("图片转码失败"))), "image/png");
+        });
+      } else {
+        throw new Error("当前环境不能转码图片");
+      }
+      if (!out || !out.size) throw new Error("图片转码失败");
+      const pngBytes = new Uint8Array(await out.arrayBuffer());
+      return { bytes: pngBytes, mime: "image/png", ext: "png" };
+    } finally {
+      if (src && typeof src.close === "function") {
+        try { src.close(); } catch (e) { /* 释放位图失败不影响结果 */ }
+      }
+      if (objectUrl) {
+        try { URL.revokeObjectURL(objectUrl); } catch (e) { /* 忽略 */ }
+      }
+    }
   }
 
   /* 判断一个 Markdown 链接是不是「本工作空间的资源」:
@@ -2276,16 +2879,36 @@
   function yamlScalar(v) {
     const s = String(v == null ? "" : v).replace(/\r?\n/g, " ").trim();
     if (!s) return "''";
+    /* 看着像数字 / 布尔 / null 的一律加引号 —— 不然 '072933' 会变成 72933,
+       前导 0 丢了,密码就对不上了 */
     const safe = /^[\u4e00-\u9fa5A-Za-z0-9_./]/.test(s)
+      && !yamlLooksTyped(s)
       && !/[:#]\s/.test(s)
       && !/\s#/.test(s)
       && !/['"]/.test(s);
     return safe ? s : `'${s.replace(/'/g, "''")}'`;
   }
 
-  /* cover 一律加单引号:图片地址里常带 ? & # 之类,包起来最省心 */
+  /* 强制加单引号:键名 / 明确想要字符串的值(比如 abbrlink 纯数字)用它 */
   function yamlQuoted(v) {
     return `'${String(v == null ? "" : v).replace(/\r?\n/g, " ").trim().replace(/'/g, "''")}'`;
+  }
+
+  /* cover 专用:一律写成一行 `cover: https://…`。
+     图片地址里可能带 ? & # ,但 YAML 的裸标量只有「: 后跟空格」和
+     「空格后跟 #」才算特殊,URL 里这两样都不会出现 —— 所以能原样写,
+     不用引号、更不用 >- 折行(那只是编辑器自动折行留下的写法)。
+     真遇到会被 YAML 误读的地址(空格 / 引号 / 冒号空格),退回单引号,
+     宁可多一对引号也不让 Hexo 解析出错 */
+  function yamlCoverUrl(v) {
+    const s = String(v == null ? "" : v).replace(/\r?\n/g, " ").trim();
+    if (!s) return "''";
+    /* 首字符也得挑:YAML 的裸标量不能以 # : @ ` % & * ! | > - ? , [ ] { } 开头 */
+    const plain = /^[A-Za-z0-9_/.]/.test(s)
+      && !/:\s/.test(s)
+      && !/\s#/.test(s)
+      && !/\s/.test(s);
+    return plain ? s : yamlQuoted(s);
   }
 
   /* 键名:ASCII 名字各版本 Hexo 都认,原样写(和现有文章的观感一致);
@@ -2295,34 +2918,145 @@
     return ATTR_KEY_RE.test(k) ? k : yamlQuoted(k);
   }
 
+  /* 一眼看着像数字 / 布尔 / null 的值:不加引号的话 YAML 会改掉它的类型。
+     比如密码 '072933' 写成裸值就变成数字 72933(前导 0 没了,密码就对不上),
+     '1.10' 会变成 1.1、'yes' 变成 true。这类值一律加引号保住原文 */
+  const YAML_AMBIGUOUS_RE = new RegExp(
+    "^(?:[-+]?(?:\\d[\\d_]*(?:\\.[\\d_]*)?|\\.\\d[\\d_]*)(?:[eE][-+]?\\d+)?"
+    + "|0[xX][0-9a-fA-F_]+|0[oO][0-7_]+|0[bB][01_]+"
+    + "|[-+]?\\.(?:inf|Inf|INF)|\\.(?:nan|NaN|NAN)"
+    + "|true|True|TRUE|false|False|FALSE|yes|Yes|YES|no|No|NO"
+    + "|on|On|ON|off|Off|OFF|null|Null|NULL|~)$"
+  );
+
+  function yamlLooksTyped(s) {
+    return YAML_AMBIGUOUS_RE.test(String(s == null ? "" : s).trim());
+  }
+
   function fmtYmdHms(d) {
     const p = (n) => String(n).padStart(2, "0");
     return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ` +
       `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
   }
 
-  /* 拼 front-matter。字段顺序与现有文章保持一致:
-     title / author / tags / categories / cover / 自定义属性 / date —— 空值省略该行 */
-  function buildHexoFrontMatter(o) {
-    const lines = ["---", `title: ${yamlScalar(o.title)}`];
-    if (o.author) lines.push(`author: ${yamlScalar(o.author)}`);
+  /* ============================================================
+   * front-matter:合并写回,不再整份重拼
+   *
+   * 以前的做法是「按插件知道的字段重新拼一份」,于是文章里手写的东西
+   * (top / swiper_index / 自己加的场景配置 / cover: >- 这种折行写法)
+   * 每次更新都会被冲掉 —— 那些字段插件根本不认识,自然也不会写回去。
+   *
+   * 现在改成:先读文章原有的 front-matter,按「块」拆开(一个顶层键 + 它的
+   * 续行算一块),插件管的键就地替换,其余块原样照抄。所以
+   *   - 手写字段、注释、折行写法、字段顺序 都保留
+   *   - 插件没值的字段(作者 / 分类 / 封面)不会把文章里那行删掉
+   *   - 笔记属性里有的字段仍然是文档说了算(会覆盖同名的手写值)
+   * ============================================================ */
+
+  /* 顶层键:行首(列 0)开始,键可以用单双引号包住 */
+  const FM_KEY_RE = /^("(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^:\s#][^:]*?)\s*:(?=\s|$)/;
+
+  function fmUnquoteKey(k) {
+    const s = String(k || "").trim();
+    if (/^".*"$/.test(s)) return s.slice(1, -1).replace(/\\(.)/g, "$1");
+    if (/^'.*'$/.test(s)) return s.slice(1, -1).replace(/''/g, "'");
+    return s;
+  }
+
+  /* front-matter 原文 → 有序块 [{ key, lines, valueText }]。
+     key 为空的是注释 / 空行 / 认不出的行,原样留在原位,保证「不认识的东西不丢」。
+     续行(缩进行、`- ` 列表项、`>-` 折行正文)都挂在上一块上 */
+  function parseFrontMatterEntries(raw) {
+    const out = [];
+    let cur = null;
+    const text = String(raw == null ? "" : raw);
+    if (!text.trim()) return out;
+    text.split(/\r?\n/).forEach((line) => {
+      /* `- name: 关于` 这种列 0 的列表项不是顶层键,别拆成两块 */
+      const m = (/^\s/.test(line) || /^-\s/.test(line)) ? null : line.match(FM_KEY_RE);
+      if (m) {
+        cur = {
+          key: fmUnquoteKey(m[1]),
+          lines: [line],
+          valueText: line.slice(m[0].length).trim(),
+        };
+        out.push(cur);
+        return;
+      }
+      if (!cur) {
+        out.push({ key: "", lines: [line], valueText: "" });
+        return;
+      }
+      /* 列 0 的注释另起一块;缩进的 # 可能是折行正文里的内容,不能拆 */
+      if (/^#/.test(line)) {
+        cur = null;
+        out.push({ key: "", lines: [line], valueText: "" });
+        return;
+      }
+      cur.lines.push(line);
+    });
+    return out;
+  }
+
+  function serializeFrontMatterEntries(entries) {
+    const lines = ["---"];
+    entries.forEach((ent) => {
+      (ent.lines || []).forEach((line) => lines.push(line));
+    });
+    lines.push("---");
+    return lines.join("\n");
+  }
+
+  /* 一个块「实际表达的值」——只用来判断新旧是否等价,不做完整 YAML 解析。
+     折行写法(cover: >- / |)按行拼回去,列表(- a / - b)按逗号拼,
+     引号与两端空白都去掉。等价就保留文章原来的写法,免得每次发布
+     把 `cover: >-` 折行改成单引号一行 —— 值没变,格式不该动 */
+  function fmBlockValue(ent) {
+    const lines = (ent && ent.lines) || [];
+    const first = String(lines[0] || "");
+    const m = first.match(FM_KEY_RE);
+    const head = m ? first.slice(m[0].length).trim() : first.trim();
+    const rest = lines.slice(1).map((l) => String(l).trim()).filter(Boolean);
+    const strip = (s) => String(s || "").trim()
+      .replace(/^['"]|['"]$/g, "").replace(/''/g, "'").trim();
+
+    if (/^[>|][-+]?$/.test(head)) return rest.join(" ");
+    if (!head && rest.length) {
+      if (rest.every((l) => /^-\s/.test(l))) {
+        return rest.map((l) => strip(l.replace(/^-\s*/, ""))).join(",");
+      }
+      return rest.join(" ");
+    }
+    /* 内联列表 / 内联对象:去掉多余空白后直接比字符串 */
+    return strip(head).replace(/\s*,\s*/g, ",");
+  }
+
+  /* 插件负责的那部分字段 → 有序块。只收「这篇确实有值」的字段:
+     作者 / 分类 / 封面没值时干脆不出现,合并时文章里原有的那行就留着了。
+     tags 例外(它总得有个值):文档里没标签时,已有的文章保持原样不动 ——
+     思源里删掉 #标签# 不该顺手把博客上的标签也清空;新文章才写 tags: [] */
+  function hexoFrontMatterEntries(o) {
+    const out = [];
+    const add = (key, lines) => out.push({ key: key, lines: lines, valueText: "" });
+
+    add("title", [`title: ${yamlScalar(o.title)}`]);
+    if (o.author) add("author", [`author: ${yamlScalar(o.author)}`]);
 
     const tags = (o.tags || []).map((t) => String(t).trim()).filter(Boolean);
     if (tags.length) {
-      lines.push("tags:");
-      tags.forEach((t) => lines.push(`  - ${yamlScalar(t)}`));
-    } else {
-      lines.push("tags: []");
+      add("tags", ["tags:"].concat(tags.map((t) => `  - ${yamlScalar(t)}`)));
+    } else if (!o.hasExistingFm) {
+      add("tags", ["tags: []"]);
     }
 
     const cats = (o.categories || []).map((c) => String(c).trim()).filter(Boolean);
-    if (cats.length === 1) lines.push(`categories: ${yamlScalar(cats[0])}`);
+    if (cats.length === 1) add("categories", [`categories: ${yamlScalar(cats[0])}`]);
     else if (cats.length > 1) {
-      lines.push("categories:");
-      cats.forEach((c) => lines.push(`  - ${yamlScalar(c)}`));
+      add("categories", ["categories:"].concat(cats.map((c) => `  - ${yamlScalar(c)}`)));
     }
 
-    if (o.cover) lines.push(`cover: ${yamlQuoted(o.cover)}`);
+    /* cover 一律写成一行的裸地址(见 yamlCoverUrl):以后不会再出现 `cover: >-` */
+    if (o.cover) add("cover", [`cover: ${yamlCoverUrl(o.cover)}`]);
     /* 文档里其他的自定义属性原样跟上(abbrlink / top / mathjax …),
        位置与现有文章一致:cover 之后、date 之前。
        同名的键只写一次 —— 重复键在 YAML 里是「后者覆盖前者」,
@@ -2338,11 +3072,94 @@
          YAML 里单双引号等价,统一输出单引号更省事 */
       const raw = String(ex && ex.value == null ? "" : ex.value).trim();
       const forced = raw.length > 2 && /^".*"$/.test(raw);
-      lines.push(`${yamlKey(key)}: ${forced ? yamlQuoted(raw.slice(1, -1)) : yamlScalar(raw)}`);
+      add(key, [`${yamlKey(key)}: ${forced ? yamlQuoted(raw.slice(1, -1)) : yamlScalar(raw)}`]);
     });
-    lines.push(`date: ${o.date}`);
-    lines.push("---");
-    return lines.join("\n");
+    add("date", [`date: ${o.date}`]);
+    return out;
+  }
+
+  /* 合并:原有块的顺序不动,插件管到的键就地替换;
+     文章里没有、插件又新加的字段插到 date 之前(和插件一贯的字段顺序一致)。
+
+     prevManaged = 上一次发布时插件写过的键(存在 hexoMappings 里)。
+     这一批键如果这次不再出现,说明用户在「笔记属性」里把它删了,
+     要跟着从文章里去掉;否则删掉的自定义属性会永远赖在 front-matter 里。
+     不在 prevManaged 里的键 = 用户手写的,一律原样保留。
+
+     返回 { text, kept, dropped, replaced, keys }:
+       kept     这次原样保留下来的手写字段名
+       dropped  上次插件写过、这次没值所以移除的字段名
+       replaced 文章里写过、但被「笔记属性」的值覆盖掉的字段名
+       keys     这次写进去的键,下次发布靠它区分「插件写的」和「用户手写的」 */
+  function buildHexoFrontMatter(o, existingRaw, prevManaged) {
+    const oldEntries = parseFrontMatterEntries(existingRaw || "");
+    const builtEntries = hexoFrontMatterEntries(Object.assign({}, o, {
+      hasExistingFm: !!String(existingRaw || "").trim(),
+    }));
+    const built = new Map();
+    builtEntries.forEach((e) => built.set(e.key.toLowerCase(), e));
+    const managed = new Set((prevManaged || []).map((k) => String(k).toLowerCase()));
+
+    const kept = [];
+    const dropped = [];
+    const replaced = [];
+    const out = [];
+    const seen = new Set();
+    oldEntries.forEach((ent) => {
+      if (!ent.key) { out.push(ent); return; }
+      const low = ent.key.toLowerCase();
+      /* 文件里本来就重复的键:只留第一处,别把重复键继续带下去 */
+      if (seen.has(low)) return;
+      seen.add(low);
+      if (built.has(low)) {
+        const next = built.get(low);
+        /* 值没变就留原文 —— 免得「重发一次」把作者自己排的写法改掉。
+           cover 例外:旧的 `cover: >-` 折行要统一收敛成一行 `cover: <地址>`,
+           所以它一律用插件算出来的那行(见 yamlCoverUrl) */
+        const same = low === "cover" ? false : fmBlockValue(ent) === fmBlockValue(next);
+        /* 文章里原本写着这一项、而插件这次算出来的不一样:值被文档属性顶掉了。
+           照旧以文档为准,但把这件事说出来,免得「我明明在 md 里改过」变成玄学。
+           标准字段(title / tags / cover…)本来就归插件管,不算「被顶掉」 */
+        if (!same && !RESERVED_FM_KEYS.has(low)) {
+          replaced.push(ent.key);
+        }
+        out.push(same ? ent : next);
+        built.delete(low);
+      } else if (managed.has(low)) {
+        dropped.push(ent.key);
+      } else {
+        /* cover 即使这次文档里没值(不动它的值),也顺手把 `>-` 折行收敛成一行 ——
+           目标是不再让新写出来的文章里出现 >- 这种写法 */
+        if (low === "cover") {
+          const v = fmBlockValue(ent);
+          if (v && ent.lines.length > 1) {
+            out.push({ key: ent.key, lines: [`cover: ${yamlCoverUrl(v)}`], valueText: "" });
+            kept.push(ent.key);
+            return;
+          }
+        }
+        out.push(ent);
+        kept.push(ent.key);
+      }
+    });
+
+    const rest = builtEntries.filter((e) => built.has(e.key.toLowerCase()));
+    if (rest.length) {
+      const at = out.findIndex((e) => e.key && e.key.toLowerCase() === "date");
+      out.splice(at < 0 ? out.length : at, 0, ...rest);
+    }
+    /* 结尾的空行块去掉,免得 --- 前面多空一行 */
+    while (out.length && !out[out.length - 1].key && !String(out[out.length - 1].lines[0] || "").trim()) {
+      out.pop();
+    }
+    return {
+      text: serializeFrontMatterEntries(out),
+      kept: kept,
+      dropped: dropped,
+      replaced: replaced,
+      /* 下一次发布拿来判断「哪些键是我写的」 */
+      keys: builtEntries.map((e) => e.key),
+    };
   }
 
   /* 逗号分隔的分类 / 标签文本 → 数组(中英文逗号都认) */
@@ -2368,10 +3185,14 @@
   }
 
   /* 文档的 hPath(/学习笔记/CSharp基础/文档名) → 文章子目录(学习笔记/CSharp基础)。
-     最后一段是文档自身,不要;每一段都过一遍文件名清洗,免得文件夹名带非法字符 */
-  function hexoFolderFromHPath(hPath) {
+     最后一段是文档自身,不要;每一段都过一遍文件名清洗,免得文件夹名带非法字符。
+     withTop=false 时把最外层那一段也去掉:文档树顶上那篇父文档通常只是
+     思源里的归类壳(如 /Hexo博客/友人帐/随记/周末小记 → 友人帐/随记),
+     博客上不需要多套一层目录。文档直接挂在它下面时就落到文章目录根下 */
+  function hexoFolderFromHPath(hPath, withTop) {
     const segs = String(hPath || "").split("/").filter(Boolean);
     segs.pop();
+    if (withTop === false && segs.length) segs.shift();
     return segs.map((s) => safeFileName(s)).filter(Boolean).join("/");
   }
 
@@ -2678,23 +3499,33 @@
      重新发布时要拿它当「这篇文章的创建时间」—— front-matter 的 date
      是创建时间,不是更新时间,每点一次发布就刷成今天是不对的。
      只认开头那一段 --- … ---,读不到就返回空(交给调用方兜底) */
-  function readFrontMatterDate(file) {
+  /* 读一篇已经存在的 .md:把 front-matter 原文和正文分开。
+     发布时要把「文章里手写的字段」原样留着,所以不能只读 date。
+     返回 { fm, body, hasFm } —— 文件不存在 / 读不到时 fm 为空、hasFm 为 false */
+  function readMarkdownFrontMatter(file) {
     const env = hexoNodeEnv();
-    if (!env || !file) return "";
+    const empty = { fm: "", body: "", hasFm: false };
+    if (!env || !file) return empty;
     try {
-      if (!env.fs.existsSync(file)) return "";
+      if (!env.fs.existsSync(file)) return empty;
       const st = env.fs.statSync(file);
-      if (!st || st.size > 512 * 1024) return "";   /* 正常文章远小于这个数 */
+      if (!st || st.size > 8 * 1024 * 1024) return empty;
       const text = String(env.fs.readFileSync(file, "utf8"));
-      /* 开头可能是 BOM,也可能直接就是 --- */
-      const m = text.match(/^\uFEFF?---\r?\n([\s\S]*?)\r?\n---/);
-      if (!m) return "";
-      const hit = m[1].split(/\r?\n/).find((line) => /^date\s*:/.test(String(line).trim()));
-      if (!hit) return "";
-      return String(hit).replace(/^date\s*:/, "").trim().replace(/^['"]|['"]$/g, "").trim();
+      /* 开头允许有 BOM;结束的 --- 必须单独成行 */
+      const m = text.match(/^\uFEFF?---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/);
+      if (!m) return { fm: "", body: text, hasFm: false };
+      return { fm: m[1], body: text.slice(m[0].length), hasFm: true };
     } catch (e) {
-      return "";
+      return empty;
     }
+  }
+
+  function readFrontMatterDate(file) {
+    const fm = readMarkdownFrontMatter(file).fm;
+    if (!fm) return "";
+    const hit = fm.split(/\r?\n/).find((line) => /^date\s*:/.test(String(line).trim()));
+    if (!hit) return "";
+    return String(hit).replace(/^date\s*:/, "").trim().replace(/^['"]|['"]$/g, "").trim();
   }
 
   /* 剥掉 ansi 颜色码:hexo / git 的输出带着转义序列,直接塞进日志框会变成乱码 */
@@ -3361,14 +4192,6 @@
     return `<a class="${cls}" href="${escHtml(u)}" target="_blank" rel="noopener" title="${escHtml(u)}">${img}</a>`;
   }
 
-  /* 「2026-11-13 09:49」↔ datetime-local 的「2026-11-13T09:49」 */
-  function ymlToInputValue(s) {
-    const t = String(s == null ? "" : s).trim();
-    const m = t.match(/^(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}:\d{2}))?/);
-    if (!m) return "";
-    return m[2] ? `${m[1]}T${m[2]}` : `${m[1]}T00:00`;
-  }
-
   /* 列表按时间倒序画（置顶的始终在最前）—— 改了时间就会自动挪到对应位置 */
   function ymlTimeOf(node) {
     const s = String(ymlScalarOf(node, "date") || "");
@@ -3479,19 +4302,34 @@
     </div>`;
   }
 
+  /* 一条碎碎念的可搜索文本:日期 / 正文 / 地点 / 标签 / 图片地址都算 */
+  function ymlNoteSearchText(node) {
+    const parts = [];
+    ymlWalkScalars(node, (nd) => {
+      if (nd && nd.kind === "scalar" && nd.value != null) parts.push(String(nd.value));
+    });
+    return parts.join(" ").toLowerCase();
+  }
+
   function ymlNotesBlockHtml(seq, reg, path, opts) {
-    const items = (seq.items || []).slice().sort((a, b) => {
+    const all = (seq.items || []).slice().sort((a, b) => {
       const pa = ymlScalarOf(a.node, "pinned") ? 1 : 0;
       const pb = ymlScalarOf(b.node, "pinned") ? 1 : 0;
       if (pa !== pb) return pb - pa;
       return ymlTimeOf(b.node) - ymlTimeOf(a.node);
     });
+    const qRaw = String((opts && opts.search) || "").trim();
+    const kw = qRaw.toLowerCase();
+    const items = kw ? all.filter((it) => ymlNoteSearchText(it.node).indexOf(kw) >= 0) : all;
     const cards = items.map((it) => ymlNoteCardHtml(it, reg, opts)).join("");
+    const emptyText = kw
+      ? `没有匹配「${escHtml(qRaw)}」的碎碎念`
+      : "还没有碎碎念 —— 上面写一句，点右边那个箭头就加上了";
     return `<div class="LightgardenYml__notes" data-seqname="${escHtml(path)}">
-      <div class="LightgardenYml__notesHead">碎碎念<b>${items.length}</b></div>
+      <div class="LightgardenYml__notesHead">碎碎念<b>${items.length}${kw ? ` / ${all.length}` : ""}</b></div>
       ${cards
         ? `<div class="LightgardenYml__list">${cards}</div>`
-        : `<div class="LightgardenYml__subHint">还没有碎碎念 —— 上面写一句，点右边那个箭头就加上了</div>`}
+        : `<div class="LightgardenYml__subHint">${emptyText}</div>`}
     </div>`;
   }
 
@@ -3525,6 +4363,7 @@
         <span class="LightgardenYml__composeSpring"></span>
         <button type="button" class="LightgardenYml__send" data-role="yml-publish" title="写回 lumina.yml 并部署">发布</button>
         <button type="button" class="LightgardenYml__send" data-role="yml-compose-send" title="添加（Ctrl+Enter）">添加</button>
+        <button type="button" class="LightgardenYml__send" data-role="yml-qf" title="从清风视图挑选记录添加进来">从清风添加</button>
       </div>
     </div>`;
   }
@@ -3588,6 +4427,252 @@
   }
 
   /* ============================================================
+   * 清风视图（siyuan-lumina）→ 博客数据的转换
+   *
+   * 清风笔记的正文里混着插件自定义的 [color=…]文字[/color] / [bg=…]、#标签、
+   * 以及 markdown 图片语法；博客那页是按纯文本渲染的，这些语法会原样露出来。
+   * 所以同步时清掉颜色语法、把 #标签 从正文里摘出来（只用于「屏蔽标签」筛选，
+   * 不写进博客数据）、把图片拆到 images，正文只留干净的文字。
+   * ============================================================ */
+
+  function qfPlainText(text) {
+    return String(text == null ? "" : text)
+      .replace(/\[color=(?:var\(--[\w-]+\)|[^\]\n]+)\]([\s\S]*?)\[\/color\]/g, "$1")
+      .replace(/\[bg=(?:var\(--[\w-]+\)|[^\]\n]+)\]([\s\S]*?)\[\/bg\]/g, "$1");
+  }
+
+  function qfSplitTags(text) {
+    const tags = [];
+    const body = String(text == null ? "" : text)
+      .replace(/(^|[\s，,。.、!！?？：:；;（）()【】\[\]])#([^\s#，,。.、!！?？：:；;（）()\[\]【】]+)/g, (m, lead, tag) => {
+        const t = String(tag || "").trim();
+        if (t && tags.indexOf(t) < 0) tags.push(t);
+        return lead;
+      })
+      .replace(/[ \t]{2,}/g, " ")
+      .replace(/[ \t]+\n/g, "\n")
+      .trim();
+    return { content: body, tags: tags };
+  }
+
+  function qfPullImages(content, list) {
+    let body = String(content == null ? "" : content);
+    const push = (p) => {
+      const v = String(p || "").trim();
+      if (v && list.indexOf(v) < 0) list.push(v);
+    };
+    body = body.replace(/!\[[^\]]*\]\(([^)\s]+)[^)]*\)/g, (m, src) => { push(src); return ""; });
+    body = body.replace(/<img[^>]*\ssrc=["']([^"']+)["'][^>]*>/gi, (m, src) => { push(src); return ""; });
+    return body.replace(/\n{3,}/g, "\n\n").trim();
+  }
+
+  /* 一条清风记录 → 博客数据需要的样子。time 统一收成 YYYY-MM-DD HH:mm */
+  function qfNoteView(note) {
+    const raw = String(note && note.content != null ? note.content : "");
+    const images = Array.isArray(note && note.images) ? note.images.filter(Boolean) : [];
+    const split = qfSplitTags(qfPlainText(raw));
+    const content = qfPullImages(split.content, images);
+    const time = String(note && note.time != null ? note.time : "").replace("T", " ").slice(0, 16);
+    return {
+      id: String((note && note.id) || `${time}|${content.slice(0, 24)}`),
+      time: time,
+      content: content,
+      tags: split.tags,
+      images: images,
+      archived: !!(note && note.archived),
+    };
+  }
+
+  /* 判断「这条是不是已经在 lumina.yml 里」:日期 + 正文一致就算同一条 */
+  function qfNoteKey(time, content) {
+    return String(time || "").slice(0, 16) + "|" + String(content || "").replace(/\s+/g, " ").trim();
+  }
+
+  /* ============================================================
+   * 日志（写在思源文档里的 timeline 标签）
+   *
+   * 文档里的原文长这样 —— 就是 Hexo 那个时间线主题的写法：
+   *   {% timeline 更新日志,orange %}
+   *   <!-- timeline 2026-11-10 11:26 -->
+   *   改了标题和文章细节
+   *   <!-- endtimeline -->
+   *   {% endtimeline %}
+   * 这一页只做三件事：读出来列成卡片、加一条（时间自动填）、改/删已有条目。
+   * 读写都走思源内核（导出 Markdown / updateBlock），不碰 .sy，
+   * 所以思源里和插件里看到的是同一份内容 —— 哪边改都一样。
+   * 解析时每个条目都记住自己的 timeLine / endLine，写回只动这几行。
+   * ============================================================ */
+
+  const TL_OPEN_RE = /^\s*\{%\s*timeline(?:\s+([^%]*?))?\s*%\}\s*$/;
+  const TL_CLOSE_RE = /^\s*\{%\s*endtimeline\s*%\}\s*$/;
+  const TL_ITEM_RE = /^\s*<!--\s*timeline(?:\s+([\s\S]*?))?\s*-->\s*$/;
+  const TL_ITEM_END_RE = /^\s*<!--\s*endtimeline\s*-->\s*$/;
+
+  function tlParse(text) {
+    const src = String(text == null ? "" : text).replace(/^\uFEFF/, "");
+    const lines = src.split(/\r?\n/);
+    const blocks = [];
+    let block = null;
+    let item = null;
+
+    /* 收掉当前条目：endLine 指到 `<!-- endtimeline -->` 那一行；
+       没写 endtimeline 的（closed=false）标成只读，免得一改就吃掉下面一整段 */
+    const closeItem = (end, closed) => {
+      if (!item) return;
+      item.endLine = Math.max(item.timeLine, end);
+      item.content = item.body.join("\n").replace(/[ \t]+$/gm, "").replace(/\s+$/, "");
+      item.openEnded = !closed;
+      item = null;
+    };
+
+    for (let i = 0; i < lines.length; i++) {
+      const raw = lines[i];
+      if (TL_OPEN_RE.test(raw)) {
+        closeItem(i - 1, false);
+        const m = raw.match(TL_OPEN_RE);
+        const args = String(m[1] || "").trim();
+        const comma = args.indexOf(",");
+        block = {
+          title: (comma < 0 ? args : args.slice(0, comma)).trim(),
+          color: (comma < 0 ? "" : args.slice(comma + 1)).trim(),
+          args: args, openLine: i, closeLine: -1, items: [],
+        };
+        blocks.push(block);
+        continue;
+      }
+      if (TL_CLOSE_RE.test(raw)) {
+        closeItem(i - 1, false);
+        if (block && block.closeLine < 0) block.closeLine = i;
+        block = null;
+        continue;
+      }
+      if (block && TL_ITEM_RE.test(raw)) {
+        closeItem(i - 1, false);
+        const m = raw.match(TL_ITEM_RE);
+        item = { time: String(m[1] || "").trim(), timeLine: i, endLine: -1, body: [], content: "", openEnded: false };
+        block.items.push(item);
+        continue;
+      }
+      if (item && TL_ITEM_END_RE.test(raw)) {
+        closeItem(i, true);
+        continue;
+      }
+      if (item) item.body.push(raw);
+    }
+    closeItem(lines.length - 1, false);
+
+    return {
+      ok: true, lines: lines, blocks: blocks,
+      eol: /\r\n/.test(src) ? "\r\n" : "\n",
+      bom: String(text == null ? "" : text).charCodeAt(0) === 0xfeff,
+    };
+  }
+
+  /* 「2026-11-10 11:26」→ { date: "2026-11-10", hm: "11:26" }，页面上日期实、时间淡 */
+  function tlTimeParts(t) {
+    const s = String(t == null ? "" : t).trim();
+    const m = s.match(/^(\d{4}-\d{1,2}-\d{1,2})[ T]*(\d{1,2}:\d{2})?/);
+    if (!m) return { date: s, hm: "" };
+    return { date: m[1], hm: m[2] || "" };
+  }
+
+  /* 时间轴正文的「去图片版」：从清风同步过来的条目会把图片写成 ![](地址)，
+     判断是不是同一条时不该被这几行影响 */
+  function tlQfPlain(content) {
+    return String(content == null ? "" : content)
+      .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  /* 卡片正文里的轻量 Markdown：只认图片和链接这两样。
+     时间轴的条目常常就是「一句话 + 一张图」，为它接一整套渲染器不值当；
+     而且卡片是同步画的，内核那套 md→html 是异步的，接不进来。
+     其余字符照旧转义后原样显示，**不会**被当成 HTML 执行。 */
+  function tlInlineHtml(text) {
+    return escHtml(text)
+      .replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (m, alt, url) => {
+        if (!/^(?:https?:|\/\/|\/|data:image\/)/i.test(url)) return m;
+        return `<a class="LightgardenTl__imgWrap" href="${url}" target="_blank" rel="noopener" title="${alt || url}">`
+          + `<img src="${url}" alt="${escHtml(alt)}" loading="lazy"`
+          + ` onerror="this.parentNode.classList.add('LightgardenTl__imgWrap--bad')"></a>`;
+      })
+      .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (m, label, url) => {
+        if (!/^(?:https?:|mailto:|\/)/i.test(url)) return m;
+        return `<a class="LightgardenLink" href="${url}" target="_blank" rel="noopener">${label}${lgIcon("iconLink")}</a>`;
+      });
+  }
+
+  function tlCardHtml(item, idx) {
+    const t = tlTimeParts(item.time);
+    const menu = item.openEnded
+      ? `<span class="LightgardenYml__noteDraft">缺 endtimeline</span>`
+      : `<button type="button" class="LightgardenYml__noteMenu" data-role="tl-menu" data-idx="${idx}" title="更多"><span class="LightgardenYml__dots">⋯</span></button>`;
+    return `<div class="LightgardenYml__note">
+      <div class="LightgardenYml__noteHead">
+        <span class="LightgardenYml__noteDate">${escHtml(t.date || "没写时间")}${t.hm ? `<span class="LightgardenTl__hm">${escHtml(t.hm)}</span>` : ""}</span>
+        ${menu}
+      </div>
+      ${item.content ? `<div class="LightgardenYml__noteText">${tlInlineHtml(item.content)}</div>` : ""}
+    </div>`;
+  }
+
+  function tlListHtml(doc, fallbackTitle, search) {
+    const block = doc.blocks[0];
+    const all = (block && block.items) || [];
+    const title = (block && block.title) || fallbackTitle || "时间线";
+    const qRaw = String(search == null ? "" : search).trim();
+    const kw = qRaw.toLowerCase();
+    /* 带上原始序号：卡片菜单按 block.items 的下标定位，过滤后不能重新编号 */
+    const rows = all.map((it, idx) => ({ it: it, idx: idx }))
+      .filter((r) => !kw || `${r.it.time} ${r.it.content}`.toLowerCase().indexOf(kw) >= 0);
+    const body = rows.length
+      ? `<div class="LightgardenYml__list">${rows.map((r) => tlCardHtml(r.it, r.idx)).join("")}</div>`
+      : `<div class="LightgardenYml__subHint">${kw ? `没有匹配「${escHtml(qRaw)}」的记录` : "还没有记录 —— 上面写一句，点「添加」就写上去了"}</div>`;
+    return `<div class="LightgardenYml__notes">
+      <div class="LightgardenYml__notesHead">${escHtml(title)}<b>${rows.length}${kw ? ` / ${all.length}` : ""}</b></div>
+      ${body}
+    </div>`;
+  }
+
+  /* 输入区：只留「重新读取 / 发布 / 添加」三个，时间由插件按点添加的那一刻填 */
+  function tlComposerHtml(compose) {
+    return `<div class="LightgardenYml__composer">
+      <textarea class="LightgardenYml__composeText" data-role="tl-compose-text" rows="2"
+        placeholder="这次改了什么…">${escHtml((compose && compose.text) || "")}</textarea>
+      <div class="LightgardenYml__composeBar">
+        <button type="button" class="LightgardenYml__composeBtn" data-role="tl-reload" title="重新从思源读取">${lgIcon("iconRefresh")}</button>
+        <span class="LightgardenYml__composeSpring"></span>
+        <button type="button" class="LightgardenYml__send" data-role="tl-publish" title="打开发布窗口（标题、保存位置、笔记属性都在里面）">发布</button>
+        <button type="button" class="LightgardenYml__send" data-role="tl-add" title="添加（Ctrl+Enter）">添加</button>
+        <button type="button" class="LightgardenYml__send" data-role="tl-qf" title="从清风视图按标签挑选记录添加进来">从清风添加</button>
+      </div>
+    </div>`;
+  }
+
+  /* 文档里还没有 timeline 标签时给出的样子 —— 只留最少的骨架：
+     主题那一行（标题 + 颜色）、一条记录、收尾，别一上来就糊一大坨。
+     颜色取值按 Volantis / butterfly 的 timeline 参数写 */
+  const TL_SAMPLE = [
+    "{% timeline 时间轴样式,blue %}",
+    "<!-- timeline 2020-07-24 -->",
+    "第一条记录",
+    "<!-- endtimeline -->",
+    "{% endtimeline %}",
+  ].join("\n");
+
+  const TL_COLOR_TIP = "color 可以留空（default），也可以填 blue / pink / red / purple / orange / green。";
+
+  function tlSnippetHtml() {
+    return `<div class="LightgardenTl__snippetBox">
+        <button type="button" class="LightgardenTl__copy" data-role="tl-copy-snippet"
+                title="复制这段示例">${lgIcon("iconCopy")}<span>复制</span></button>
+        <pre class="LightgardenTl__snippet">${escHtml(TL_SAMPLE)}</pre>
+      </div>
+      <div class="LightgardenYml__hint">${escHtml(TL_COLOR_TIP)}</div>`;
+  }
+
+  /* ============================================================
    * 插件主体
    * ============================================================ */
 
@@ -3616,8 +4701,12 @@
         lastActiveDocId: "",
         /* 发布表单现在装在弹窗里:记录当前遮罩,便于重绘时定位 / 关闭 */
         publishModal: null,
+        /* 本次打开发布弹窗时从 Hexo 笔记属性继承了什么(给提示 / 日志用) */
+        cnbInherit: null,
         modalStack: [], /* 叠起来的弹窗(选择器子弹窗压在发布弹窗之上) */
         pickerSel: null, /* 「添加文档」弹窗里的多选集合 */
+        /* 两个视图的搜索词(只活在内存里,切走再回来还在) */
+        ymlSearch: "", tlSearch: "",
       };
       this._saveTimer = null;
       /* 设置页文本框那点「边打边存」的小延时(见 _wirePaneHexo) */
@@ -3651,6 +4740,9 @@
       this.data.pat = sanitizeMetaToken(this.data.pat);
       if (typeof this.data.user !== "object" || !this.data.user) this.data.user = null;
       if (typeof this.data.defaultDraft !== "boolean") this.data.defaultDraft = false;
+      /* 可选的后台接口令牌(题图 / 高级选项要用它),同样清一遍不可见字符 */
+      if (typeof this.data.cnbPat !== "string") this.data.cnbPat = "";
+      this.data.cnbPat = this.data.cnbPat.replace(/[\s"'“”‘’,，]+/g, "").replace(/^bearer[:：]*/i, "");
       if (typeof this.data.uploadImages !== "boolean") this.data.uploadImages = true;
       if (typeof this.data.autoTags !== "boolean") this.data.autoTags = true;
       if (typeof this.data.openAfterPublish !== "boolean") this.data.openAfterPublish = false;
@@ -3670,6 +4762,15 @@
       if (!HEXO_STYLE_MODES.some((m) => m.value === this.data.hexoStyleMode)) {
         this.data.hexoStyleMode = HEXO_DEFAULTS.hexoStyleMode;
       }
+      /* 清风视图同步(见 QF_DEFAULTS):字符串缺省补空,开关按布尔收口 */
+      Object.keys(QF_DEFAULTS).forEach((k) => {
+        const def = QF_DEFAULTS[k];
+        if (typeof def === "boolean") {
+          if (typeof this.data[k] !== "boolean") this.data[k] = def;
+        } else if (typeof this.data[k] !== "string") {
+          this.data[k] = def;
+        }
+      });
       if (typeof this.data.hexoMappings !== "object" || !this.data.hexoMappings) {
         this.data.hexoMappings = {};
       }
@@ -3711,6 +4812,39 @@
       /* 这一版只接管 lumina.yml：之前导入过的别的文件直接从清单里摘掉 */
       this.data.blogYaml.files = this.data.blogYaml.files.filter((f) => f === YML_ONLY_FILE);
       if (typeof this.data.blogYaml.active !== "string") this.data.blogYaml.active = "";
+      /* 时间轴视图接管的文档列表:{ docs: [{ id, title }], active: "<文档 id>" }。
+         只存 id 和标题,内容永远以文档本身为准 —— 思源里改了,插件里刷新就是新的。
+         可以挂好几篇:博客上每有一个时间线页面就加一篇,视图顶部用胶囊切换 */
+      if (!this.data.logDocs || typeof this.data.logDocs !== "object") {
+        this.data.logDocs = { docs: [], active: "" };
+      }
+      if (!Array.isArray(this.data.logDocs.docs)) this.data.logDocs.docs = [];
+      this.data.logDocs.docs = this.data.logDocs.docs
+        .filter((d) => d && typeof d.id === "string" && d.id)
+        .map((d) => ({
+          id: d.id,
+          title: String(d.title || ""),
+          /* 这篇时间轴负责接收清风里的哪些标签（「从清风添加」按它筛选） */
+          tags: Array.isArray(d.tags) ? d.tags.map((t) => String(t || "").trim()).filter(Boolean) : [],
+        }));
+      if (typeof this.data.logDocs.active !== "string") this.data.logDocs.active = "";
+      /* 上一版只能接一篇(data.logDoc),升级时并进列表 */
+      if (this.data.logDoc && this.data.logDoc.id) {
+        if (!this.data.logDocs.docs.some((d) => d.id === this.data.logDoc.id)) {
+          this.data.logDocs.docs.push({
+            id: String(this.data.logDoc.id),
+            title: String(this.data.logDoc.title || ""),
+            tags: [],
+          });
+        }
+        this.data.logDocs.active = String(this.data.logDoc.id);
+      }
+      delete this.data.logDoc;
+      /* 更早那两版按「磁盘上的 md 文件」做过,配置没用了,清掉 */
+      if (this.data.logMd) delete this.data.logMd;
+      if (!this.data.logDocs.docs.some((d) => d.id === this.data.logDocs.active)) {
+        this.data.logDocs.active = this.data.logDocs.docs[0] ? this.data.logDocs.docs[0].id : "";
+      }
       /* 上次用的发布目标:重开弹窗时直接落回上次那个平台 */
       if (this.data.lastTarget !== "hexo" && this.data.lastTarget !== "cnblogs") {
         this.data.lastTarget = "cnblogs";
@@ -3838,7 +4972,7 @@
         custom: {
           id: this.name + TAB_TYPE,
           icon: ICON_ID,
-          title: `${NAME} · 发布中心`,
+          title: NAME,
           data: {},
         },
       });
@@ -3992,7 +5126,8 @@
           this._navItemHtml("queue", "iconInbox", "发布清单 · 管理要发布的文档") +
           this._navItemHtml("cnblogs", "iconCloud", "博客园 · 账号、待发布与已发布") +
           this._navItemHtml("hexo", "iconFileText", "Hexo · 博客仓库、待发布与已发布") +
-          this._navItemHtml("blogdata", "iconDatabase", "博客数据 · source/_data 里的 yml");
+          this._navItemHtml("blogdata", "iconDatabase", "博客数据 · source/_data 里的 yml") +
+          this._navItemHtml("log", "iconClock", "时间轴 · 思源里的更新日志（timeline）");
       }
       if (bottomBox) {
         bottomBox.innerHTML =
@@ -4108,13 +5243,15 @@
     }
 
     _switchView(view, opts) {
-      if (!["queue", "cnblogs", "hexo", "blogdata", "settings"].includes(view)) return;
+      if (!["queue", "cnblogs", "hexo", "blogdata", "log", "settings"].includes(view)) return;
       /* 离开(或重进)发布页前先把弹窗里的表单值收进内存,再收掉弹窗 ——
          弹窗挂在 document.body 上,不清掉会一直盖在新视图上面。 */
       if (this._ui.view && this._ui.view !== "settings" && !(opts && opts.keepForm)) this._collectPublishForm();
       this._ui.view = view;
       /* 离开博客数据页就把绘制目标摘掉:那份 yml 的重绘不该写进别的视图 */
       if (view !== "blogdata") this._ymlEl = null;
+      /* 日志页同理:重绘只认自己那个容器 */
+      if (view !== "log") this._tlEl = null;
       this._clearModals();
       this._syncNav();
       const main = this._ui.root && this._ui.root.querySelector('[data-role="main"]');
@@ -4123,6 +5260,7 @@
       else if (view === "cnblogs") this._renderCnblogsView(main);
       else if (view === "hexo") this._renderHexoView(main);
       else if (view === "blogdata") this._renderYamlView(main);
+      else if (view === "log") this._renderTlView(main);
       else this._renderSettingsView(main);
     }
 
@@ -4133,6 +5271,8 @@
       else if (this._ui.view === "cnblogs" || this._ui.view === "hexo") {
         this._paintPending(this._ui.view);
         this._paintMappedList(this._ui.view);
+        /* 概览卡右半边那几个数跟着发布结果走 */
+        if (this._ui.view === "hexo") this._paintHexoCardData();
       }
     }
 
@@ -4382,43 +5522,161 @@
       });
     }
 
-    /* Hexo 的信息卡:仓库在哪、图往哪传、用什么命令部署 —— 全是只读回显,
-       要改就去设置页(那儿有「检测」能一次验完) */
+    /* Hexo 概览卡:左边照旧回显配置(仓库 / 文章目录 / 图片去处 / 部署命令),
+       右边换成真正会变的那几个数 —— 已同步、本月新增、待同步、最近一次,
+       底下一条同步率细条。
+       只读信息留着不删:配错目录、忘了配部署命令,恰恰是发不出去时最先要看的;
+       但它不该独占一整张卡,所以压成左侧紧凑的键值, 把右半边让给数据。 */
     _hexoStatusHtml() {
       const root = String(this.data.hexoRoot || "").trim();
+      const subdir = String(this.data.hexoSubdir || HEXO_DEFAULTS.hexoSubdir).trim().replace(/\\/g, "/");
       const mode = (HEXO_IMG_MODES.find((m) => m.value === this.data.hexoImageMode) || HEXO_IMG_MODES[0]).label;
       const cmd = String(this.data.hexoDeployCmd || "").trim();
-      const rows = [
+      const auto = this.data.hexoAutoDeploy !== false;
+      const cfg = [
         ["博客根目录", root || "还没填 —— 去设置页选一下 Hexo 的仓库目录", !!root],
-        ["文章目录", String(this.data.hexoSubdir || HEXO_DEFAULTS.hexoSubdir), !!root],
+        ["文章目录", subdir, !!root],
         ["本地图片", mode, true],
-        ["部署命令", cmd ? `${cmd}${this.data.hexoAutoDeploy !== false ? "(发布后自动执行)" : "(不自动执行)"}` : "没有配,发布后需要自己部署", !!cmd],
+        ["部署命令", cmd ? `${cmd}${auto ? " · 发布后自动执行" : " · 不自动执行"}` : "没有配,发布后要自己部署", !!cmd],
       ];
+
       return `
-        <div class="LightgardenInfo">
-          <div class="LightgardenInfo__body">
-            <div class="LightgardenInfo__title">Hexo</div>
-            ${rows.map((r) => `
-              <div class="LightgardenInfo__row">
-                <span class="LightgardenInfo__key">${escHtml(r[0])}</span>
-                <span class="LightgardenInfo__val${r[2] ? "" : " LightgardenInfo__val--off"}">${escHtml(r[1])}</span>
-              </div>`).join("")}
+        <div class="LightgardenHexoCard" data-role="hexo-card">
+          <div class="LightgardenHexoCard__head">
+            <span class="LightgardenHexoCard__title">Hexo 博客</span>
+            <span class="LightgardenHexoCard__state${root ? " LightgardenHexoCard__state--on" : ""}">
+              <i></i>${root ? "仓库已就绪" : "还没配置根目录"}
+            </span>
+            <span class="LightgardenHexoCard__spring"></span>
+            <button type="button" class="LightgardenBtn LightgardenBtn--small" data-role="goto-settings">${lgIcon("iconSettings")}去设置</button>
           </div>
-          <button type="button" class="LightgardenBtn LightgardenBtn--small" data-role="goto-settings">${lgIcon("iconSettings")}去设置</button>
+          <div class="LightgardenHexoCard__body">
+            <div class="LightgardenHexoCard__cfg">
+              ${cfg.map((r) => `
+                <div class="LightgardenHexoCard__row">
+                  <span class="LightgardenHexoCard__k">${escHtml(r[0])}</span>
+                  <span class="LightgardenHexoCard__v${r[2] ? "" : " LightgardenHexoCard__v--off"}">${escHtml(r[1])}</span>
+                </div>`).join("")}
+            </div>
+            <div class="LightgardenHexoCard__data" data-role="hexo-card-data">
+              ${this._hexoCardDataHtml()}
+            </div>
+          </div>
         </div>`;
+    }
+
+    /* 概览卡右半边:四个数 + 同步率细条 + 近 7 天节奏柱。
+       单独抽一份 HTML,是因为发布完只换这一块 —— 左边配置和「去设置」按钮都不用重画 */
+    _hexoCardDataHtml() {
+      const d = this._hexoCardData();
+      const stats = [
+        { num: String(d.synced), label: "已同步" },
+        { num: String(d.month), label: "本月新增" },
+        { num: String(d.pending), label: "待同步", accent: d.pending > 0 },
+        { num: d.lastAt ? fmtTime(d.lastAt).slice(5, 16) : "—", label: "最近一次", text: true },
+      ];
+      const peak = Math.max(1, ...d.days);
+      const bars = d.days.map((n, i) => {
+        /* 空的那天留一颗 3px 的「底点」—— 一条全空的节奏线看不出是没数据还是坏了 */
+        const h = n ? Math.max(4, Math.round(16 * (n / peak))) : 3;
+        const ago = 6 - i;
+        const when = ago === 0 ? "今天" : `${ago} 天前`;
+        return `<i class="${n ? "is-on" : ""}" style="height:${h}px" title="${when}:${n} 篇"></i>`;
+      }).join("");
+
+      return `
+        <div class="LightgardenHexoCard__stats">
+          ${stats.map((s) => `
+            <div class="LightgardenHexoCard__stat">
+              <div class="LightgardenHexoCard__num${s.text ? " LightgardenHexoCard__num--text" : ""}${s.accent ? " LightgardenHexoCard__num--accent" : ""}">${escHtml(s.num)}</div>
+              <div class="LightgardenHexoCard__label">${escHtml(s.label)}</div>
+            </div>`).join("")}
+        </div>
+        <div class="LightgardenHexoCard__barRow">
+          <div class="LightgardenHexoCard__bar"><i style="width:${d.pct}%"></i></div>
+          <span class="LightgardenHexoCard__barText">${d.total ? `已同步 ${d.synced} / ${d.total} 篇` : "清单里还没有要发到 Hexo 的文档"}</span>
+        </div>
+        <div class="LightgardenHexoCard__week">
+          <span class="LightgardenHexoCard__weekLabel">近 7 天</span>
+          <div class="LightgardenHexoCard__bars">${bars}</div>
+          <span class="LightgardenHexoCard__weekSum">${d.weekSum ? `${d.weekSum} 篇` : "还没有新发布"}</span>
+        </div>`;
+    }
+
+    /* 概览卡右半边那几个数:已同步 = 有 Hexo 落点的文档数,
+       待同步 = 清单里勾了 Hexo 还没发出去的那几篇,本月按记录的更新时间算。
+       全从内存里的数据推,不读盘不联网 —— 渲染和刷新共用这一份 */
+    _hexoCardData() {
+      const recs = Object.values(this.data.hexoMappings || {}).filter(Boolean);
+      const synced = recs.length;
+      const now = new Date();
+      const month = recs.filter((r) => {
+        const d = new Date(Number(r.updatedAt) || 0);
+        return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth();
+      }).length;
+      const lastAt = recs.reduce((mx, r) => Math.max(mx, Number(r.updatedAt) || 0), 0);
+      const pending = this._pendingList("hexo").length;
+      const total = synced + pending;
+      const pct = total ? Math.round((synced / total) * 100) : 0;
+
+      /* 近 7 天:按「发布那天」归桶,最后一格是今天。
+         日期只在本地算,不碰网络 —— 只用来画那条节奏柱 */
+      const days = [0, 0, 0, 0, 0, 0, 0];
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+      recs.forEach((r) => {
+        const t = Number(r.updatedAt) || 0;
+        if (!t) return;
+        const day = new Date(t);
+        day.setHours(0, 0, 0, 0);
+        const ago = Math.round((today.getTime() - day.getTime()) / 86400000);
+        if (ago >= 0 && ago < 7) days[6 - ago] += 1;
+      });
+      const weekSum = days.reduce((a, b) => a + b, 0);
+
+      return { synced, month, lastAt, pending, total, pct, days, weekSum };
+    }
+
+    /* 发布完只换右半边那块数据,不重画整张卡:
+       配置那半边没变,重画就得把「去设置」按钮再绑一次线,还容易闪一下 */
+    _paintHexoCardData() {
+      const root = this._ui.root;
+      if (this._ui.view !== "hexo" || !root) return;
+      const box = root.querySelector('[data-role="hexo-card-data"]');
+      if (!box) return;
+      box.innerHTML = this._hexoCardDataHtml();
     }
 
     /* 选中某篇文档 → 预填表单 → 打开发布弹窗(顺手在列表里高亮这一行) */
     async _openPublishForDoc(docId) {
       if (!docId) { showMessage(`${NAME}:请先选择要发布的文档`, "error"); return; }
       if (this._ui.selectedDocId !== docId) {
-        /* 换文档时清掉上一篇的「标签已手改」标记,让新文档的 #标签# 能重新预填 */
+        /* 换文档时把这些「每一篇自己的」值清掉,免得上一篇的标签 / 分类 /
+           摘要 / 题图 / 密码 / Slug 被当成这一篇的配置发出去。
+           发过博客园的文档稍后会由 _loadCnblogsPostState 从服务端回填。 */
         this._ui.form.tags = [];
         this._ui.form.tagsDirty = false;
+        this._ui.form.featuredImage = "";
+        this._ui.form.desc = "";
+        this._ui.form.catIds = (this.data.defaultCatIds || []).slice();
+        this._ui.form.collIds = [];
+        this._ui.form.siteCatId = null;
+        this._ui.form.postPwd = "";
+        this._ui.form.entryName = "";
+        this._ui.form.pinned = false;
+        this._ui.form.perm = 0;
+        this._ui.form.publish = !this.data.defaultDraft;
+        this._ui.form.homeShow = true;
+        this._ui.form.allowComments = true;
+        this._ui.form.rss = true;
+        this._ui.cnbInherit = null;
       }
       /* 在某个平台的工作台里点发布,就直接落到那个平台 ——
-         弹窗里也不会再给切换项,免得点错发到另一边去 */
-      if (this._ui.view === "cnblogs" || this._ui.view === "hexo") {
+         弹窗里也不会再给切换项,免得点错发到另一边去。
+         日志页发的是博客日志,固定走 Hexo */
+      if (this._ui.view === "log") {
+        this._ui.target = "hexo";
+      } else if (this._ui.view === "cnblogs" || this._ui.view === "hexo") {
         this._ui.target = this._ui.view;
       } else {
         /* 清单里可能同时勾了博客园和 Hexo:先落在「还有没发完」的那个平台上,
@@ -4431,8 +5689,21 @@
       }
       this._ui.selectedDocId = docId;
       await this._loadDocIntoForm(docId);
+      /* 博客园侧的表单要在开弹窗前铺好值(弹窗一次性渲染):
+         没发过 → 从文档笔记属性继承标签/分类/题图;
+         发过   → 读回线上那篇现有的设置。 */
+      let st = null;
+      let inherited = null;
+      if (this._ui.target !== "hexo") {
+        inherited = await this._inheritCnblogsFromDoc(docId);
+        st = await this._loadCnblogsPostState(docId, false);
+      }
       this._paintQueue();
       this._openPublishModal();
+      /* 继承日志必须等弹窗打开后再写:弹窗每次打开都会清空日志区 */
+      this._logCnblogsInherit(inherited);
+      /* 回填失败要让用户知道(否则只看到一堆空字段);成功不必说,值已经填在框里 */
+      if (st && !st.ok && st.note) showMessage(`${NAME}:${st.note}`, "error");
     }
 
     /* 发布弹窗:顶部先选发布目标(博客园 / Hexo),下面是该平台要填的字段。
@@ -4466,16 +5737,33 @@
             </button>`).join("")}
         </div>` : ""}`;
 
-      /* 选择器行:图标 + 名称 + 当前值 + 右箭头,点击再弹一层选择窗 */
+      /* 选择器行:一张卡里平铺三行,像设置项那样「左名称 / 右值 / 最右一枚小按钮」。
+         不再给每行套一圈描边盒子、也不放方形箭头块 —— 那看着像三个输入框叠在一起。
+         行本身仍是 <button>(键盘能聚焦、回车能开),右上的「选择 / 修改」只是提示,
+         点它、点值、点名字都是同一个动作 */
       const picker = (role, icon, name, valueRole, valueText) => `
         <button type="button" class="LightgardenPicker__item" data-role="${role}">
-          <span class="LightgardenPicker__icon">${lgIcon(icon)}</span>
-          <span class="LightgardenPicker__body">
-            <span class="LightgardenPicker__name">${escHtml(name)}</span>
-            <span class="LightgardenPicker__value" data-role="${valueRole}">${escHtml(valueText)}</span>
-          </span>
-          ${lgIcon("iconRight", "LightgardenPicker__caret")}
+          ${lgIcon(icon, "LightgardenPicker__icon")}
+          <span class="LightgardenPicker__name">${escHtml(name)}</span>
+          <span class="LightgardenPicker__value" data-role="${valueRole}">${escHtml(valueText)}</span>
+          <span class="LightgardenPicker__act" data-role="${valueRole}-act">选择</span>
         </button>`;
+
+      /* 先发 Hexo、再发博客园时,把继承结果直接写在分类与标签下面 ——
+         只在日志里说不够显眼,用户会以为分类 / 标签没带过来 */
+      const inherit = this._ui.cnbInherit;
+      const inheritBits = [];
+      if (inherit && inherit.tags) inheritBits.push(`${inherit.tags} 个标签`);
+      if (inherit && inherit.cats) inheritBits.push(`${inherit.cats} 个个人分类`);
+      if (inherit && inherit.cover) inheritBits.push("题图");
+      const inheritParts = [];
+      if (inheritBits.length) {
+        inheritParts.push(`已从 Hexo 笔记属性带入 ${inheritBits.join("、")}。`);
+      }
+      if (inherit && inherit.checked && inherit.missing && inherit.missing.length) {
+        inheritParts.push(`博客园没有这些个人分类:${inherit.missing.join("、")}。`);
+      }
+      const inheritText = inheritParts.join(" ");
 
       /* —— 博客园那一套字段 —— */
       const cnblogsFields = `
@@ -4484,10 +5772,21 @@
             <textarea class="LightgardenTextarea" data-role="f-desc" rows="2"
                       placeholder="留空则由博客园自动生成">${escHtml(form.desc || "")}</textarea>
           </div>
-          <div class="LightgardenField">
-            <label class="LightgardenField__label">题图 URL(可选)</label>
-            <input class="LightgardenInput" data-role="f-feature" value="${escHtml(form.featuredImage || "")}"
-                   placeholder="博客园列表页展示的题图图片地址">
+          <div class="LightgardenField" data-role="f-feature-field">
+            <label class="LightgardenField__label">题图地址(可选)</label>
+            <div class="LightgardenRow LightgardenRow--tight">
+              <input class="LightgardenInput LightgardenInput--grow" data-role="f-feature" value="${escHtml(form.featuredImage || "")}"
+                     placeholder="上传后自动填入,也可以手贴图床地址">
+              <button type="button" class="LightgardenBtn LightgardenBtn--small LightgardenBtn--field"
+                      data-role="f-feature-pick" title="挑一张本地图片,传上博客园图床后地址自动填进来">
+                ${lgIcon("iconImage")}<span>上传本地图片</span>
+              </button>
+              <button type="button" class="LightgardenBtn LightgardenBtn--small LightgardenBtn--ghost LightgardenBtn--field"
+                      data-role="f-feature-copy" title="复制这个地址(拿去博客园后台填题图)">
+                ${lgIcon("iconCopy")}<span>复制</span>
+              </button>
+            </div>
+            <div class="LightgardenField__hint" data-role="feature-hint">${this.data.cnbPat ? "填了 PAT,题图会随发布一起写进博文。" : "题图只在博客园后台接口里开放 —— 不填「设置 → 个人访问令牌(PAT)」的话,这里上传只能拿到图床地址,还需去后台粘贴。"}</div>
           </div>
 
           <div class="LightgardenField">
@@ -4497,7 +5796,8 @@
               ${picker("coll-open", "iconBookmark", "合集", "coll-value", "未选择")}
               ${picker("tag-open", "iconTags", "标签", "tag-value", "未选择")}
             </div>
-            <div class="LightgardenTokens" data-role="tag-tokens"></div>
+            ${inheritText ? `<div class="LightgardenField__hint LightgardenField__hint--inherit" data-role="cnb-inherit-hint">${escHtml(inheritText)}</div>` : ""}
+            <div class="LightgardenField__hint">点任意一行就能增删改;已发布过的文档会自动带出博文现有的分类与标签。</div>
           </div>
 
           <details class="LightgardenAdvBox">
@@ -4626,6 +5926,28 @@
           };
           mask.querySelectorAll('input[name="Lightgarden-perm"]').forEach((r) => r.addEventListener("change", syncPerm));
 
+          /* 博客园题图:点按钮挑本地图(传博客园图床),或把图直接拖到那一行;
+             手改输入框时同步进表单值,免得切平台重建时丢掉。
+             注意:博客园接口不提供题图字段(见 _uploadFeatureImage 的说明),
+             这里拿到的地址要用户自己去后台粘贴,所以另给一枚「复制」 */
+          const pickFeature = q('[data-role="f-feature-pick"]');
+          if (pickFeature) pickFeature.addEventListener("click", () => this._pickFeatureImage(pickFeature));
+          this._wireFeatureDrop(mask);
+          const featureInput = q('[data-role="f-feature"]');
+          if (featureInput) {
+            featureInput.addEventListener("input", () => {
+              this._ui.form.featuredImage = featureInput.value;
+            });
+          }
+          const copyFeature = q('[data-role="f-feature-copy"]');
+          if (copyFeature) {
+            copyFeature.addEventListener("click", () => {
+              const v = String((featureInput && featureInput.value) || "").trim();
+              if (!v) { showMessage(`${NAME}:还没有地址可复制`); return; }
+              this._copyText(v);
+            });
+          }
+
           /* Hexo:保存位置 / 文件名一改,下面那行「将写入 …」跟着走;
              笔记属性那张卡上的值也都是可编辑的 */
           if (isHexo) this._wireMetaCard(mask);
@@ -4644,7 +5966,7 @@
         onClose: () => { this._ui.publishModal = null; },
       });
 
-      this._renderTagTokens();
+      this._paintTags();
       this._paintCats();
       this._paintColls();
       this._paintMappingStatus();
@@ -4661,15 +5983,29 @@
 
     /* 切换发布目标:先把当前表单收进内存,再重建弹窗 —— 已填的内容不会丢,
        两个平台各自的字段也只在需要时出现 */
-    _switchTarget(target) {
+    async _switchTarget(target) {
       if (target !== "hexo" && target !== "cnblogs") return;
       if (this._ui.target === target) return;
+      /* 切走之前先把「笔记属性」卡里还在编辑的值写回文档 ——
+         用户可能刚填完 Hexo 的分类 / 标签 / 封面就直接点了「博客园」,
+         不先落地的话下面继承到的还是旧值 */
+      await this._flushMetaEdits();
       this._collectPublishForm();
       this._ui.target = target;
       this.data.lastTarget = target;
       if (target === "hexo") this._applyHexoDefaults(false);
+      /* 切到博客园:没发过的从文档笔记属性带过来,发过的补回服务端现有设置
+         (只补空字段,不盖掉刚手改的) */
+      let st = null;
+      let inherited = null;
+      if (target === "cnblogs") {
+        inherited = await this._inheritCnblogsFromDoc(this._ui.selectedDocId);
+        st = await this._loadCnblogsPostState(this._ui.selectedDocId, true);
+      }
       this.saveDataSoon();
       this._openPublishModal();
+      this._logCnblogsInherit(inherited);
+      if (st && !st.ok && st.note) showMessage(`${NAME}:${st.note}`, "error");
     }
 
     /* 某篇文档在指定平台上的发布记录(没有就是 null) */
@@ -4817,6 +6153,8 @@
        底部还能「添加属性」,想加 abbrlink 这类字段直接在这儿加。 */
     _metaCardHtml() {
       const meta = this._hexoMeta();
+      /* 文档有没有题头图:有才在 cover 行尾多给一枚「用题头图」按钮 */
+      const hasTitleImg = !!this._docTitleImg();
       /* 行序照思源那块面板来:author → 常驻属性 → 自己加的属性 → date → tags → categories → cover。
          行首图标:自定义属性用三条横线(iconMenu)、标签行用 iconTag ——
          这个图标集里的 iconAttr 是几个菱形,不是面板上那个 */
@@ -4861,7 +6199,7 @@
                 <button type="button" class="LightgardenMeta__staleBtn" data-role="meta-reload">重读</button>
               </div>` : ""}
               ${rows.map((r) => `
-                <div class="LightgardenMeta__row${r.fixed || r.local ? " LightgardenMeta__row--tagged" : ""}${r.cover ? " LightgardenMeta__row--cover" : ""}">
+                <div class="LightgardenMeta__row${r.fixed || r.local ? " LightgardenMeta__row--tagged" : ""}${r.cover ? " LightgardenMeta__row--cover" : ""}${r.cover && hasTitleImg ? " LightgardenMeta__row--coverTitle" : ""}">
                   <span class="LightgardenMeta__icon">${lgIcon(r.icon)}</span>
                   <span class="LightgardenMeta__key">${escHtml(r.key)}</span>
                   <input class="LightgardenMeta__input" type="text" spellcheck="false" autocomplete="off"
@@ -4890,6 +6228,7 @@
               值可以直接改,改完写回文档的「笔记属性」,思源那边的属性面板也会同步。
               ${meta.fixed.length ? "带「常驻」的行来自插件设置,每篇都会带上。" : ""}
               cover 行尾的图片按钮${this._coverHintWord()}(直接把图拖到那一行也行),地址自动填进 cover。
+              ${hasTitleImg ? "题头图那枚「用题头图」按钮会把文档题头图传到同一处,地址自动填进 cover。" : ""}
             </div>
           </div>`;
     }
@@ -4911,11 +6250,26 @@
       const u = String(url || "").trim();
       /* 只有看着像图片地址的才当缩略图;空值、带空格的怪地址一律显示图标 */
       const thumb = !!u && !/\s/.test(u) && !/^file:/i.test(u);
-      return `<button type="button" class="LightgardenMeta__cover${thumb ? " LightgardenMeta__cover--set" : ""}"
+      /* 文档有题头图时,在封面按钮左边再多一枚「用题头图」:
+         点一下就把题头图传上去并写进 cover(去处跟选本地图完全一样) */
+      const titleImg = this._docTitleImg();
+      const titleBtn = titleImg
+        ? `<button type="button" class="LightgardenMeta__titleCover" data-role="meta-cover-title"
+                   title="用文档题头图当 cover —— ${escHtml(this._coverHintWord())}">
+                   ${lgIcon("iconImage")}<span>用题头图</span>
+                 </button>`
+        : "";
+      return `${titleBtn}<button type="button" class="LightgardenMeta__cover${thumb ? " LightgardenMeta__cover--set" : ""}"
                 data-role="meta-cover" title="${thumb ? "更换封面图(上传到图床)" : "上传封面图(上传到图床)"}">
                 <span class="LightgardenMeta__coverIcon">${lgIcon("iconImage")}</span>
                 ${thumb ? `<img class="LightgardenMeta__coverImg" src="${escHtml(u)}" alt="">` : ""}
               </button>`;
+    }
+
+    /* 这篇文档的题头图地址(读自 title-img 属性,解析规则见 docTitleImageUrl);没有就是空 */
+    _docTitleImg() {
+      const a = this._ui && this._ui.docAttrs;
+      return String((a && a.titleImg) || "").trim();
     }
 
     /* 笔记属性卡的接线:每条值的输入框 + 底部「添加属性」 + 整行右键菜单 */
@@ -4987,6 +6341,15 @@
             this._uploadCoverImage(f, pickCover);
           });
         }
+      }
+      /* cover 行尾的「用题头图」按钮:把文档 title-img 那张图传上去,地址写进 cover */
+      const pickTitleCover = mask.querySelector('[data-role="meta-cover-title"]');
+      if (pickTitleCover) {
+        pickTitleCover.addEventListener("click", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          this._useTitleImageAsCover(pickTitleCover);
+        });
       }
       mask.querySelectorAll("[data-meta-attr]").forEach((input) => {
         input.addEventListener("change", () => this._commitMetaAttr(input));
@@ -5095,6 +6458,129 @@
       });
     }
 
+    /* ============================================================
+     * 博客园题图:本地挑一张 → 传博客园图床 → 地址填进输入框
+     *
+     * Hexo 那边的封面上传长在「笔记属性」的 cover 行上,去处跟着「本地图片处理」
+     * 那条设置走;博客园这边没有属性卡片,题图就是一个孤零零的 URL 输入框,
+     * 只能手贴地址 —— 这里补上同一套体验:选图 / 拖图进来,传完地址自动填好。
+     *
+     * 去处固定是博客园图床(文章本来就发到博客园,图贴到别家反而容易挂),
+     * 所以没登录就直接拦住,不去猜用户想传到哪儿。
+     * ============================================================ */
+
+    /* 点按钮:开系统文件框。跟封面那枚按钮同一套做法 ——
+       <input type=file> 在渲染进程里弹的就是原生对话框,路径里有中文空格都不怕 */
+    _pickFeatureImage(btn) {
+      if (!this._hasMetaAuth()) {
+        showMessage(`${NAME}:题图要传到博客园图床,先登录博客园`, "error");
+        return;
+      }
+      /* 用户点「取消」不触发 change,那个 input 会留在 body 里,所以每次先清掉上一次的 */
+      document.querySelectorAll('input[data-role="qy-feature-file"]').forEach((el) => {
+        try { el.remove(); } catch (e) { /* 已经不在了 */ }
+      });
+      const input = document.createElement("input");
+      input.type = "file";
+      input.setAttribute("data-role", "qy-feature-file");
+      input.accept = "image/*";
+      input.style.cssText = "position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0";
+      input.addEventListener("change", () => {
+        const f = input.files && input.files[0];
+        try { input.remove(); } catch (e) { /* 忽略 */ }
+        if (f) this._uploadFeatureImage(f, btn);
+      });
+      document.body.appendChild(input);
+      try { input.click(); } catch (e) {
+        try { input.remove(); } catch (e2) { /* 忽略 */ }
+      }
+    }
+
+    /* 把「一张图」投到题图上:选图框和拖拽两条路共用。
+       上传期间按钮转圈,地址一到就同时写进输入框和表单值 ——
+       发布时 _collectPublishForm 读的就是这个输入框,不会两处打架 */
+    async _uploadFeatureImage(file, btn) {
+      if (!this._hasMetaAuth()) {
+        showMessage(`${NAME}:题图要传到博客园图床,先登录博客园`, "error");
+        return;
+      }
+      if (file.type && !/^image\//.test(file.type)) {
+        showMessage(`${NAME}:题图得是图片(这个是 ${file.type})`, "error");
+        return;
+      }
+      const scope = this._publishScope();
+      const input = scope && scope.querySelector('[data-role="f-feature"]');
+      const hint = scope && scope.querySelector('[data-role="feature-hint"]');
+      const kb = Math.max(1, Math.round(Number(file.size || 0) / 1024));
+      const labelHtml = btn ? btn.innerHTML : "";
+      this._log(`正在上传题图:${file.name || "题图"}(${kb} KB)`);
+      if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = `<span class="LightgardenSpinner LightgardenSpinner--btn"></span>`;
+      }
+      if (hint) hint.textContent = "正在上传到博客园图床…";
+      try {
+        const image = await readPickedImageFile(file);
+        const info = extMime(image.name) || { ext: "png", mime: "image/png" };
+        const url = await cnbUploadImage(this._metaAuth(), `feature.${info.ext}`, info.mime, image.bytes);
+        if (!url) throw new Error("博客园没给出图片地址");
+        if (input) input.value = url;
+        this._ui.form.featuredImage = url;
+        if (hint) hint.textContent = this.data.cnbPat
+          ? "已上传,发布时会自动写进这篇博文的题图。"
+          : "已上传,地址在上面;要真正设成题图,得先在「设置 → 博客园账号」填个人访问令牌(PAT)。";
+        this._log(`题图已上传到博客园图床:${url}`, "ok");
+        if (!this.data.cnbPat) {
+          this._log("题图字段只在博客园后台接口里开放 —— 没填 PAT 的话它写不进博文,可先点「复制」到后台粘贴", "warn");
+        }
+        showMessage(`${NAME}:题图已上传,地址已填进输入框`);
+      } catch (e) {
+        if (hint) hint.textContent = "没上传成功 —— 可以再试一次,或直接把图床地址贴进上面的输入框。";
+        this._log(`题图上传失败:${errText(e)}`, "err");
+        showMessage(`${NAME}:题图上传失败 —— ${errText(e)}`, "error");
+      }
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = labelHtml;
+      }
+    }
+
+    /* 拖一张图到「题图」那一行上:和点按钮是同一条路。
+       行上必须 preventDefault,否则思源会把这次拖拽当成往编辑器里插图 */
+    _wireFeatureDrop(mask) {
+      const field = mask && mask.querySelector('[data-role="f-feature-field"]');
+      if (!field) return;
+      const isImg = (f) => !!(f && (!f.type || /^image\//.test(f.type)));
+      const hasFiles = (e) => {
+        const dt = e.dataTransfer;
+        if (!dt) return false;
+        if (dt.files && dt.files.length) return true;
+        return !!(dt.types && Array.prototype.indexOf.call(dt.types, "Files") >= 0);
+      };
+      const unlit = () => field.classList.remove("LightgardenField--drop");
+      field.addEventListener("dragover", (e) => {
+        if (!hasFiles(e)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        try { e.dataTransfer.dropEffect = "copy"; } catch (err) { /* 老内核只读 */ }
+        field.classList.add("LightgardenField--drop");
+      });
+      field.addEventListener("dragleave", unlit);
+      field.addEventListener("dragend", unlit);
+      field.addEventListener("drop", (e) => {
+        if (!hasFiles(e)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        unlit();
+        const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+        if (!isImg(f)) {
+          if (f) showMessage(`${NAME}:题图得是图片(这个是 ${f.type || "未知类型"})`, "error");
+          return;
+        }
+        if (f) this._uploadFeatureImage(f, mask.querySelector('[data-role="f-feature-pick"]'));
+      });
+    }
+
     /* 选封面图:走系统文件选择框。
        <input type=file> 在 Electron 渲染进程里弹的就是原生对话框 ——
        不用自己拼一个路径输入框,也不怕路径里带空格 / 中文。
@@ -5163,6 +6649,53 @@
       }
       /* 成功失败都重画:成功后要换成新缩略图 / 新 data-orig,
          失败后要把转圈还原成原来的图标 */
+      this._repaintMetaCard();
+    }
+
+    /* 「用题头图」:把文档的题头图传到 cover 该去的地方,再把地址写进 cover 属性。
+       · 本地资源(assets/…):读出字节 → uploadCoverImage —— 去处与「选本地图」
+         完全同一套设置(复制进仓库 / 博客园图床 / PicGo),不另开规则
+       · 本来就是 http(s) 地址:不用再传,直接写进 cover
+       与 _uploadCoverImage 一样:按钮自己转圈、日志打一行、写完重画卡片 */
+    async _useTitleImageAsCover(btn) {
+      const docId = this._ui.selectedDocId;
+      if (!docId) return;
+      const src = this._docTitleImg();
+      if (!src) {
+        showMessage(`${NAME}:这篇文档没有题头图`);
+        return;
+      }
+      if (btn) {
+        btn.disabled = true;
+        btn.classList.add("LightgardenMeta__titleCover--busy");
+        btn.innerHTML = `<span class="LightgardenSpinner LightgardenSpinner--btn"></span>`;
+      }
+      try {
+        let url = src;
+        const asset = toAssetPath(src);
+        if (asset) {
+          const log = (msg, cls) => this._log(msg, cls);
+          log(`正在把题头图设为 cover:${asset}`);
+          const bytes = await readAssetBytes(asset);
+          if (!bytes || !bytes.byteLength) throw new Error(`读不到题头图文件:${asset}`);
+          const base = asset.split("/").pop() || "title-cover.png";
+          let name = base;
+          try { name = decodeURIComponent(base); } catch (e) { name = base; }
+          url = await uploadCoverImage(this, { bytes: bytes, name: name }, log, "题头图");
+          if (!url) throw new Error("题头图上传后没拿到地址");
+        } else {
+          this._log("题头图本身就是网络地址,直接填进 cover");
+        }
+        await this._saveAttrValue(docId, "custom-cover", url);
+        this._noteAttrInCache(docId, "custom-cover", url);
+        await this._ensureDocAttrs(docId, true);
+        this._log(`题头图已填进笔记属性 cover:${url}`, "ok");
+        showMessage(`${NAME}:题头图已设为 cover`);
+      } catch (e) {
+        this._log(`题头图设为 cover 失败:${errText(e)}`, "err");
+        showMessage(`${NAME}:题头图设为 cover 失败 —— ${errText(e)}`, "error");
+      }
+      /* 成功失败都重画:成功后换上新缩略图 / 新 data-orig,失败后把按钮还原 */
       this._repaintMetaCard();
     }
 
@@ -6865,6 +8398,225 @@
          用户才看得到「选中了」。清空它们会让列表突然变空,像是操作失败。 */
     }
 
+    /* ============================================================
+     * 先发 Hexo、再发博客园时,把 Hexo 那边已经配好的东西带过来
+     *
+     * 标签 / 分类 / 题图在 Hexo 侧就是文档「笔记属性」里的 custom-tags /
+     * custom-categories / custom-cover(front-matter 的 tags / categories / cover)。
+     * 用户先在 Hexo 填好再发博客园,没必要在博客园侧再填一遍。
+     *
+     * 只在「这篇还没发过博客园」时继承:发过的以博文现有的值为准
+     * (见 _loadCnblogsPostState),否则拿文档属性去覆盖线上已有的设置反而是错的。
+     *
+     * 返回一份摘要给弹窗打开后的日志 / 提示用 —— 这里不能直接 _log:
+     * _openPublishModal 会清空日志区,先写的会被抹掉。
+     * ============================================================ */
+    async _inheritCnblogsFromDoc(docId) {
+      this._ui.cnbInherit = null;
+      const map = docId && this.data.mappings && this.data.mappings[docId];
+      if (map && map.postId) return null;
+      const form = this._ui.form;
+
+      /* 这里必须等属性读到,而且强制重读:用户可能刚在 Hexo 侧改完
+         分类 / 标签 / 封面就切到博客园,缓存里的那份可能还是旧的 */
+      try {
+        await this._ensureDocAttrs(docId, true);
+      } catch (e) { /* 读不到就按空处理,下面各项自然会跳过 */ }
+      const meta = this._hexoMeta();
+
+      const info = { tags: 0, cats: 0, cover: false, missing: [], checked: false };
+
+      const tags = splitList(String(meta.tags.v || "")).filter(Boolean);
+      if (tags.length) {
+        form.tags = tags;
+        form.tagsDirty = true;   /* 别让文档里的 #标签# 再改一遍 */
+        info.tags = tags.length;
+      }
+
+      const cover = String(meta.cover.v || "").trim();
+      if (cover && !String(form.featuredImage || "").trim()) {
+        form.featuredImage = cover;
+        info.cover = true;
+      }
+
+      const cats = splitList(String(meta.categories.v || "")).filter(Boolean);
+      if (cats.length) {
+        const hit = await this._matchCnbCategories(cats);
+        if (hit.ids.length) {
+          form.catIds = hit.ids;
+          info.cats = hit.ids.length;
+        }
+        info.missing = hit.missing;
+        info.checked = hit.checked;
+      }
+      this._ui.cnbInherit = info;
+      return info;
+    }
+
+    /* 弹窗打开后再把继承结果写进日志区 —— 弹窗每次打开都会清空日志,
+       在 _inheritCnblogsFromDoc 里直接 _log 的话用户根本看不到 */
+    _logCnblogsInherit(info) {
+      if (!info) return;
+      const bits = [];
+      if (info.tags) bits.push(`${info.tags} 个标签`);
+      if (info.cats) bits.push(`${info.cats} 个个人分类`);
+      if (info.cover) bits.push("题图");
+      if (bits.length) {
+        this._log(`已从 Hexo 笔记属性带入 ${bits.join("、")}`, "ok");
+      }
+      if (info.checked && info.missing && info.missing.length) {
+        this._log(`博客园没有这些个人分类,已跳过:${info.missing.join("、")}(可先到 i.cnblogs.com/posts/categories 建好,再重新打开发布窗口)`, "warn");
+      }
+    }
+
+    /* 文档里写的分类名 → 博客园个人分类的 id。
+       两边命名不一定一致:Hexo 里常写「技术/前端」这种带层级的名字,
+       博客园那边往往只有一个「前端」。所以先按全名比,再按最后一段比;
+       去掉 [随笔分类] 这类前缀、统一大小写和斜杠后再比。
+       匹配不上的不硬塞,留给用户手动选,并由调用方在日志里说清楚 */
+    async _matchCnbCategories(names) {
+      if (!names || !names.length) return { ids: [], names: [], missing: [], checked: false };
+      if (!this._hasMetaAuth()) return { ids: [], names: [], missing: [], checked: false };
+      if (!this._ui.cats.length) {
+        try {
+          this._ui.catsLoading = true;
+          this._ui.cats = await cnbCategories(this._metaAuth());
+        } catch (e) {
+          /* 这里不能 _log:调用发生在弹窗渲染前,日志会被清掉。
+             失败就按「没有匹配」处理,弹窗里仍然能手动选 */
+        } finally {
+          this._ui.catsLoading = false;
+        }
+      }
+      const strip = (v) => String(v == null ? "" : v)
+        .replace(/^\s*[\[【「《]\s*(?:随笔分类|网站分类|站务分类|博文分类)\s*[\]】」》]\s*/, "")
+        .trim();
+      const norm = (v) => strip(v)
+        .replace(/\\/g, "/")
+        .replace(/\/+/g, "/")
+        .replace(/^\/|\/$/g, "")
+        .replace(/\s+/g, " ")
+        .toLowerCase();
+      const leaf = (v) => {
+        const parts = norm(v).split("/").filter(Boolean);
+        return parts.length ? parts[parts.length - 1] : "";
+      };
+      const nameList = (c) => [c.title, c.rawTitle, c.categoryName, c.name]
+        .map(norm).filter(Boolean);
+      const ids = [];
+      const hitNames = [];
+      const missing = [];
+      names.forEach((name) => {
+        const key = norm(name);
+        if (!key) return;
+        const keyLeaf = leaf(key);
+        const hit = this._ui.cats.find((c) => nameList(c).indexOf(key) >= 0)
+          || this._ui.cats.find((c) => keyLeaf && nameList(c).indexOf(keyLeaf) >= 0)
+          || this._ui.cats.find((c) => keyLeaf && nameList(c).some((n) => leaf(n) === keyLeaf));
+        if (!hit) { missing.push(name); return; }
+        const id = taxonomyKey(hit.categoryId);
+        if (id === "" || id == null) { missing.push(name); return; }
+        if (ids.every((x) => String(x) !== String(id))) {
+          ids.push(id);
+          hitNames.push(String(hit.title || hit.categoryName || hit.rawTitle || name).replace(/^\[[^\]]*\]/, "").trim());
+        }
+      });
+      return { ids, names: hitNames, missing, checked: this._ui.cats.length > 0 };
+    }
+
+    /* 已发布的文档:把服务端那篇博文现有的设置读回来填进表单。
+       不读的话,「再发一次 / 更新」面对的是一张空表单 —— 一按更新,分类、标签、
+       摘要就全被清空了,这正是「已发布之后分类标签都不显示」的根源。
+       有 PAT:走博客园后台接口,字段最全(题图 / 置顶 / 权限 / Slug 都有);
+       没 PAT:退回 MetaWeblog 的 getPost,能读到摘要、标签、分类标题。
+       onlyEmpty=true 时只补空字段(切平台用),不覆盖刚手改的值。 */
+    async _loadCnblogsPostState(docId, onlyEmpty) {
+      const map = docId && this.data.mappings && this.data.mappings[docId];
+      const postId = map && map.postId;
+      /* 返回 { ok, note }:note 由调用方在弹窗打开后再交给用户 ——
+         弹窗每次打开都会清空日志区,这里先写日志的话会被抹掉 */
+      if (!postId) return { ok: false, note: "", cls: "" };
+      const form = this._ui.form;
+      /* 数组类(标签 / 分类 / 合集)一律以服务端为准:它们没有「用户正在输入」的中间态,
+         表单里先放着的只是默认值或上一篇留下的值,拿它挡着反而会显示错的选项 */
+      const takesServer = { tags: 1, catIds: 1, collIds: 1 };
+      const fill = (key, value) => {
+        if (value === undefined || value === null) return;
+        if (onlyEmpty && !takesServer[key]) {
+          const cur = form[key];
+          const blank = cur === undefined || cur === null || cur === "" ||
+            (Array.isArray(cur) && !cur.length);
+          if (!blank) return;
+        }
+        form[key] = value;
+      };
+
+      const pat = String(this.data.cnbPat || "").trim();
+      let ok = false;
+      /* 是否真的从「后台接口」读到了完整对象 —— 决定高级选项能不能信、能不能写回去 */
+      let viaBackend = false;
+      let failMsg = "";
+
+      /* ① 后台接口:整份 Post 对象,题图与高级选项只有这条路读得到 */
+      if (pat) {
+        try {
+          const bp = await cnbBackendGetPost(pat, Number(postId));
+          if (bp && bp.title) {
+            fill("desc", bp.description ? String(bp.description) : "");
+            fill("featuredImage", bp.featuredImage ? String(bp.featuredImage) : "");
+            fill("tags", Array.isArray(bp.tags) ? bp.tags.slice() : []);
+            fill("catIds", Array.isArray(bp.categoryIds) ? bp.categoryIds.map(taxonomyKey) : []);
+            fill("collIds", Array.isArray(bp.collectionIds) ? bp.collectionIds.map(Number) : []);
+            fill("siteCatId", bp.siteCategoryId != null ? Number(bp.siteCategoryId) : null);
+            fill("pinned", bp.isPinned === true);
+            fill("perm", Number(bp.accessPermission) || 0);
+            fill("postPwd", bp.password ? String(bp.password) : "");
+            fill("entryName", bp.entryName ? String(bp.entryName) : "");
+            fill("homeShow", bp.displayOnHomePage !== false);
+            fill("allowComments", bp.isAllowComments !== false);
+            fill("rss", bp.includeInMainSyndication !== false);
+            fill("publish", bp.isPublished !== false);
+            ok = true;
+            viaBackend = true;
+          }
+        } catch (e) {
+          failMsg = errText(e);
+        }
+      }
+
+      /* ② MetaWeblog:只有标题 / 摘要 / 标签 / 分类标题,题图拿不到 */
+      if (!ok) {
+        try {
+          const raw = await cnbGetPostRaw(this._metaAuth(), postId);
+          if (raw && (raw.title || raw.mt_excerpt || raw.mt_keywords || raw.categories)) {
+            fill("desc", raw.mt_excerpt ? String(raw.mt_excerpt) : "");
+            const words = Array.isArray(raw.mt_keywords) ? raw.mt_keywords.join(",") : raw.mt_keywords;
+            fill("tags", splitList(words || ""));
+            fill("catIds", Array.isArray(raw.categories) ? raw.categories.map(taxonomyKey) : []);
+            ok = true;
+          }
+        } catch (e) {
+          failMsg = errText(e);
+        }
+      }
+
+      if (ok) {
+        /* 标签已经按博文来过一遍了,别再让文档里的 #标签# 覆盖掉 */
+        form.tagsDirty = true;
+        /* 记下「这篇的高级选项是真从后台接口读回来的」:补写时要靠它判断能不能信,
+           读失败还照写就会把博文的置顶 / 权限 / Slug 冲成默认值。
+           只靠 MetaWeblog 读到摘要和标签时不算数 —— 那几个字段根本没读到 */
+        this._ui.cnbStateLoaded = viaBackend ? docId : "";
+        return { ok: true, note: "" };
+      }
+      /* 读失败就别让表单里的默认值冒充「用户的选择」 */
+      this._ui.cnbStateLoaded = "";
+      return {
+        ok: false,
+        note: failMsg ? `读不到这篇博文现有的设置,表单可能是空的:${failMsg}` : "",
+      };
+    }
+
     /* 把读到的那份属性装进 _ui.docAttrs —— 读失败时的处理全在这里:
        · 读到了(ok):直接用新的;
        · 没读到,但手上还有同一篇的旧值:留着旧的,只打一个「可能不是最新」的标;
@@ -6996,7 +8748,9 @@
       const saved = this._hexoSavedLocation(docId || this._ui.selectedDocId);
       const folder = saved
         ? saved.dir
-        : (this.data.hexoKeepFolder ? hexoFolderFromHPath(form.docPath) : "");
+        : (this.data.hexoKeepFolder
+          ? hexoFolderFromHPath(form.docPath, this.data.hexoShowTopFolder !== false)
+          : "");
       const fileName = saved ? saved.fileName : String(form.title || "").trim();
       const fill = (key, value) => {
         if (force || form[key] === undefined || String(form[key]).trim() === "") form[key] = value;
@@ -7060,18 +8814,46 @@
     _paintCats() {
       const el = this._publishScope() && this._publishScope().querySelector('[data-role="cat-value"]');
       if (!el) return;
+      el.classList.remove("LightgardenPicker__value--on");
       if (!this._hasMetaAuth()) { el.textContent = "未登录"; return; }
       if (this._ui.catsLoading) { el.textContent = "分类加载中…"; return; }
       const sel = (this._ui.form.catIds && this._ui.form.catIds.length
         ? this._ui.form.catIds
         : (this.data.defaultCatIds || [])).slice();
       this._ui.form.catIds = sel;
-      if (!this._ui.cats.length) { el.textContent = "博客园暂无分类"; return; }
-      el.textContent = sel.length ? `已选 ${sel.length} 项` : "未选择";
+      this._paintPickerAct("cat-value", sel.length > 0);
+      if (!sel.length) { el.textContent = "未选择"; return; }
+      if (!this._ui.cats.length) {
+        /* 列表还没回来(或干脆没有分类):至少把数量说清楚 */
+        el.textContent = `已选 ${sel.length} 项`;
+        el.classList.add("LightgardenPicker__value--on");
+        return;
+      }
+      /* 直接列出分类名 —— 光写「已选 2 项」等于没告诉用户选了哪两个,
+         已发布的文档回填回来时尤其看不出这是博文原有的分类 */
+      const nameOf = (key) => {
+        const hit = this._ui.cats.find((c) =>
+          String(c.categoryId) === String(key) ||
+          String(c.rawTitle || "") === String(key) ||
+          String(c.title || "") === String(key));
+        const t = hit ? String(hit.title || hit.categoryName || hit.rawTitle || key) : String(key);
+        return t.replace(/^\[[^\]]+\]/, "").trim();
+      };
+      const names = sel.map(nameOf).filter(Boolean);
+      el.textContent = names.length > 3 ? `${names.slice(0, 3).join("、")} 等 ${names.length} 项` : names.join("、");
+      el.classList.add("LightgardenPicker__value--on");
     }
 
     _collectCatIds() {
       return this._ui.form.catIds || [];
+    }
+
+    /* 选择器行尾那枚小按钮的文案:空着是「选择」,已经有值是「修改」 ——
+       两行都写「选择」的话,已填好的那行看着像还没设 */
+    _paintPickerAct(valueRole, hasValue) {
+      const scope = this._publishScope();
+      const el = scope && scope.querySelector(`[data-role="${valueRole}-act"]`);
+      if (el) el.textContent = hasValue ? "修改" : "选择";
     }
 
     /* 发布页的三份远程数据(个人分类/标签/合集)各自懒加载一次,
@@ -7150,6 +8932,7 @@
         ? this._ui.form.collIds
         : []).slice();
       this._ui.form.collIds = sel;
+      this._paintPickerAct("coll-value", sel.length > 0);
       if (!this._ui.colls.length) { el.textContent = this._ui.collsFailed ? "合集读取不到" : "暂无合集"; return; }
       el.textContent = sel.length ? `已选 ${sel.length} 项` : "未选择";
     }
@@ -7314,7 +9097,7 @@
             if (e.key === "Enter") { e.preventDefault(); if (input.value.trim()) { this._tagAdd(input.value); input.value = ""; rerender(); } }
           });
         },
-        onConfirm: () => { this._renderTagTokens(); },
+        onConfirm: () => { this._paintTags(); },
       });
     }
 
@@ -7380,30 +9163,26 @@
       arr.forEach((t) => set.add(t));
       this._ui.form.tags = [...set];
       this._ui.form.tagsDirty = true;
-      this._renderTagTokens();
+      this._paintTags();
     }
 
-    _tagRemoveAt(i) {
-      const arr = this._ui.form.tags || [];
-      arr.splice(i, 1);
-      this._ui.form.tags = arr;
-      this._ui.form.tagsDirty = true;
-      this._renderTagTokens();
-    }
-
-    _renderTagTokens() {
+    /* 标签那一行和「个人分类」一个写法:把标签名直接写在值那一栏,右对齐、超长省略。
+       增删都点整行开选择窗 —— 之前下面另起一行芯片,看着像页面上的另一块内容 */
+    _paintTags() {
       const scope = this._publishScope();
-      const box = scope && scope.querySelector('[data-role="tag-tokens"]');
-      if (!box) return;
-      const tags = this._ui.form.tags || [];
-      box.innerHTML = tags.map((t, i) =>
-        `<span class="LightgardenToken">${escHtml(t)}<button type="button" class="LightgardenToken__x" data-i="${i}">×</button></span>`
-      ).join("");
-      box.querySelectorAll(".LightgardenToken__x").forEach((b) => {
-        b.addEventListener("click", () => this._tagRemoveAt(Number(b.dataset.i)));
-      });
       const v = scope && scope.querySelector('[data-role="tag-value"]');
-      if (v) v.textContent = tags.length ? `已选 ${tags.length} 个` : "未选择";
+      if (!v) return;
+      const tags = (this._ui.form.tags || []).filter(Boolean);
+      v.classList.toggle("LightgardenPicker__value--on", tags.length > 0);
+      if (!tags.length) {
+        v.textContent = "未选择";
+        this._paintPickerAct("tag-value", false);
+        return;
+      }
+      v.textContent = tags.length > 3
+        ? `${tags.slice(0, 3).join("、")} 等 ${tags.length} 个`
+        : tags.join("、");
+      this._paintPickerAct("tag-value", true);
     }
 
     _paintMappingStatus() {
@@ -7513,17 +9292,41 @@
         /* 2. 上传本地图片 */
         let md = content;
         const wantImages = form.uploadImages !== false;
+        /* 先发 Hexo 的话,正文里的图已经是博客园图床地址(hexoImageMode = cnblogs)。
+           这类 http 链接不在本地资源判定里,本来就不会被重传 —— 这里先数一遍
+           写进日志,免得用户以为「发博客园又传了一遍图」。
+           必须在 uploadDocImages 之前数:上传后本地图也会变成 cnblogs 地址,
+           数出来会把「刚传的」也算成「复用的」 */
+        const preReused = (content.match(/https?:\/\/img\d*\.cnblogs\.com\/[^\s)"']+/g) || []).length;
+        if (preReused) {
+          this._log(`正文里已有 ${preReused} 张博客园图床的图片,直接复用,不重复上传`, "ok");
+        }
         if (wantImages) {
           this._log("检查正文中的本地图片");
           const r = await uploadDocImages(this, md, (msg, cls) => this._log(msg, cls));
           md = r.md;
           if (r.uploaded || r.cached || r.failed) {
-            this._log(`图片处理完成:新上传 ${r.uploaded},复用缓存 ${r.cached},失败 ${r.failed}`, r.failed ? "warn" : "ok");
+            this._log(`图片处理完成:新上传 ${r.uploaded},复用上次的图床地址 ${r.cached},失败 ${r.failed}`, r.failed ? "warn" : "ok");
           } else {
             this._log("没有发现需要上传的本地图片", "ok");
           }
         } else {
           this._log("已按设置跳过图片上传", "warn");
+        }
+
+        /* 题图若还是文档里那张本地图(/assets/…),先传到博客园图床 ——
+           直接把本地路径写进 featuredImage,博客园那边是坏图 */
+        if (form.featuredImage) {
+          const asset = toAssetPath(form.featuredImage);
+          if (asset && extMime(asset)) {
+            this._log(`题图是本地图片,先传到博客园图床:${asset}`);
+            const out = await uploadDocImages(this, `![cover](${asset})`, (m, c) => this._log(m, c));
+            const m = /!\[cover\]\(([^)]+)\)/.exec(out.md);
+            if (m && m[1] && m[1] !== asset) {
+              form.featuredImage = m[1];
+              this._log(`题图已换成图床地址:${m[1]}`, "ok");
+            }
+          }
         }
 
         /* 2.5 Markdown → HTML。博客园的 description 是按 HTML 存的:
@@ -7584,7 +9387,8 @@
         post.password = form.postPwd ? String(form.postPwd) : null;
         post.entryName = form.entryName ? String(form.entryName) : null;
         post.description = String(form.desc || "");
-        post.featuredImage = form.featuredImage ? String(form.featuredImage) : null;
+        /* 题图与高级选项:MetaWeblog 的结构体里没有这些字段,
+           发完再走后台接口补写一遍(填了 PAT 才行,见 _syncCnblogsExtras) */
         /* 分类 / 合集 / 标签 */
         post.categoryIds = (form.catIds || []).map(taxonomyKey);
         post.siteCategoryId = form.siteCatId != null ? Number(form.siteCatId) : null;
@@ -7599,6 +9403,9 @@
         }
         const url = fixUrl(resp.url);
         this._log(`发布成功:博文 #${resp.id} ${url || ""}`, "ok");
+
+        /* 4.5 题图 / 高级选项补写:走博客园后台接口,失败了也不影响已经发出去的正文 */
+        await this._syncCnblogsExtras(resp.id, form, docId);
 
         /* 5. 记录关联 */
         this.data.mappings[docId] = {
@@ -7654,6 +9461,100 @@
             this._paintQueue();
           }
         }
+      }
+    }
+
+    /* ============================================================
+     * 题图 / 高级选项:MetaWeblog 之后补一次「后台接口」写入
+     *
+     * 博客园有两套写博文的接口,能写的字段不一样:
+     *   · MetaWeblog(rpc.cnblogs.com/metaweblog/…):结构体只有 title /
+     *     description / mt_excerpt / mt_keywords / categories —— 题图、
+     *     置顶、访问权限、访问密码、Slug、站内分类都没有,写了也不生效;
+     *   · 后台接口(write.cnblogs.com/api/posts):官方 VSCode 客户端走的就是它,
+     *     收整份 Post 对象,上面那些字段全在里面。但它只认 PAT。
+     *
+     * 所以正文仍交给 MetaWeblog(那条链路稳定、也不受 PAT 影响),PAT 在手时
+     * 再读一次这篇博文的完整对象,把这几个字段补上写回去。失败只影响这一步 ——
+     * 文章本身已经发出去,不能因为补个题图把成功的发布判成失败。
+     * ============================================================ */
+    /* 博客园题图不接受 WebP:下载原图 → 转 PNG → 传博客园图床 → 返回新地址。
+       Hexo 封面直接用博客园图床的 .webp 时,不转这一步就会在
+       _syncCnblogsExtras 里被 400 拒掉,题图落不下来。 */
+    async _normalizeCnblogsCover(url) {
+      const raw = String(url || "").trim();
+      if (!raw || !cnbCoverNeedsConvert(raw)) return raw;
+      const ext = cnbCoverExt(raw) || "webp";
+      const dataMime = raw.match(/^data:(image\/[a-z0-9.+-]+)/i);
+      const srcMime = dataMime ? dataMime[1] : (IMG_MIME[ext] || "application/octet-stream");
+      this._log(`题图是 ${ext.toUpperCase()} 格式,博客园题图不收,正在转成 PNG 再上传…`);
+      const bytes = await downloadImageBytes(raw);
+      const png = await rasterizeCoverImage(bytes, srcMime);
+      const out = await cnbUploadImage(this._metaAuth(), "cover.png", "image/png", png.bytes);
+      if (!out || !CNB_COVER_OK_EXT.has(cnbCoverExt(out))) {
+        throw new Error(`转成 PNG 后拿到的地址仍不是博客园题图支持的格式:${out || "空地址"}`);
+      }
+      this._log(`题图已转成 PNG 并上传:${out}`, "ok");
+      return out;
+    }
+
+    async _syncCnblogsExtras(postId, form, docId) {
+      let featured = String(form.featuredImage || "").trim();
+      const pat = String(this.data.cnbPat || "").trim();
+      if (!pat) {
+        /* 没 PAT 就别静默:题图填了却写不进去,用户会一直以为是插件坏了 */
+        if (featured) {
+          this._log(`题图没写进博文 —— 这枚字段只在博客园后台接口里开放,需要「设置 → 博客园账号 → 个人访问令牌(PAT)」。地址先留着:${featured}`, "warn");
+        }
+        return false;
+      }
+      try {
+        this._log("补写题图与高级选项(博客园后台接口)…");
+        const bp = await cnbBackendGetPost(pat, postId);
+        if (!bp || !bp.title) throw new Error("没读到这篇博文的对象");
+        /* WebP 题图先在后台接口外面转成 PNG:这一步失败也不拦正文和高级选项,
+           原来的 bp.featuredImage 保持不变,不会把线上已有题图冲掉 */
+        let coverError = "";
+        if (featured && cnbCoverNeedsConvert(featured)) {
+          try {
+            const converted = await this._normalizeCnblogsCover(featured);
+            form.featuredImage = converted;
+            featured = converted;
+          } catch (e) {
+            coverError = errText(e);
+            this._log(`题图没写进博文:${coverError};其他高级选项照常保存`, "warn");
+          }
+        }
+        /* 只改这几项,其余(发布时间 / 博主 / 正文 / 分类 / 标签)原样带回去 */
+        if (featured && !coverError) bp.featuredImage = featured;
+        /* 高级选项只在「表单确实是从服务端读回来的」时候才写:
+           读失败的表单是默认值(未置顶 / 公开 / 无密码 / 无 slug),
+           照着写等于把这些设置全清掉 */
+        const trust = !!docId && this._ui.cnbStateLoaded === docId;
+        if (trust) {
+          bp.isPinned = form.pinned === true;
+          bp.accessPermission = Number(form.perm) || 0;
+          bp.password = form.postPwd ? String(form.postPwd) : null;
+          bp.entryName = form.entryName ? String(form.entryName).trim() : "";
+          bp.displayOnHomePage = form.homeShow !== false;
+          bp.isAllowComments = form.allowComments !== false;
+          bp.includeInMainSyndication = form.rss !== false;
+          if (form.siteCatId != null) bp.siteCategoryId = Number(form.siteCatId);
+        } else {
+          this._log("这次没读到博文原有的高级设置,只补题图;置顶 / 权限 / Slug 保持原样", "warn");
+        }
+        /* 带着 id 提交 = 更新这篇,而不是又新建一篇 */
+        bp.id = postId;
+        await cnbBackendSavePost(pat, bp);
+        if (coverError) {
+          this._log("高级选项已写入博文;题图仍是原来的,本次未能转换", "warn");
+        } else {
+          this._log("题图与高级选项已写入博文", "ok");
+        }
+        return true;
+      } catch (e) {
+        this._log(`题图 / 高级选项没写成功:${errText(e)}(正文已发布,不受影响)`, "warn");
+        return false;
       }
     }
 
@@ -7804,7 +9705,26 @@
         if (meta.docExtras.length) {
           this._log(`文档自加的 ${meta.docExtras.length} 个属性会一并写进 front-matter:${meta.docExtras.map((x) => x.key).join(" / ")}`);
         }
-        const fm = buildHexoFrontMatter({
+        /* 2.6 时间线标签:思源导出时会在标签行尾留两个空格(软换行),
+           butterfly 的 timeline 解析器只认 `-->\n`,不清掉就一条都匹配不上 */
+        md = tightenTimelineTag(md);
+
+        /* 3.5 读一遍目标文件里已有的 front-matter:
+           文章里手写的字段(top / swiper_index / 自定义场景配置…)不在插件
+           认识的范围里,整份重拼就会被冲掉 —— 所以拿它当底稿做合并 */
+        const info = this._hexoTargetPath();
+        const existed = fileExists(info.abs);
+        /* 设置里关掉「保留手写字段」就退回旧行为:整份按插件算出来的字段重写 */
+        const keepManual = this.data.hexoKeepManualFm !== false;
+        const old = (existed && keepManual)
+          ? readMarkdownFrontMatter(info.abs)
+          : { fm: "", body: "", hasFm: false };
+        if (existed && !old.hasFm) {
+          this._log(keepManual
+            ? "目标文件里没有读到 front-matter,这次会按插件的字段新写一份"
+            : "「保留文章里手写的字段」已关闭,这次按插件算出来的字段整份重写 front-matter", "warn");
+        }
+        const fmMerged = buildHexoFrontMatter({
           title: meta.title.v || title,
           author: meta.author.v,
           tags: splitList(meta.tags.v),
@@ -7812,16 +9732,23 @@
           cover: meta.cover.v,
           extras: meta.extras,
           date: meta.date.v,
-        });
-        const fileBody = `${fm}\n\n${md.trim()}\n`;
+        }, old.fm, (this.data.hexoMappings[docId] || {}).fmKeys);
+        if (fmMerged.kept.length) {
+          this._log(`文章里原有的 ${fmMerged.kept.length} 个字段原样保留:${fmMerged.kept.join(" / ")}`);
+        }
+        if (fmMerged.replaced.length) {
+          this._log(`这 ${fmMerged.replaced.length} 个字段在文章里写过,但「笔记属性」里也有值,按笔记属性覆盖:${fmMerged.replaced.join(" / ")}`, "warn");
+        }
+        if (fmMerged.dropped.length) {
+          this._log(`已移除上次由插件写入、这次没值的 ${fmMerged.dropped.length} 个字段:${fmMerged.dropped.join(" / ")}`);
+        }
+        const fileBody = `${fmMerged.text}\n\n${md.trim()}\n`;
 
         /* 4. 落盘。同名文件有两种情况:本插件上次写过的(直接覆盖,就是更新),
            别人手写的(先问一句,别把人家的文章悄悄冲掉) */
-        const info = this._hexoTargetPath();
         const mine = Object.keys(this.data.hexoMappings || {}).some(
           (k) => this.data.hexoMappings[k] && this.data.hexoMappings[k].file === info.rel
         );
-        const existed = fileExists(info.abs);
         if (existed && !mine) {
           const go = await this._confirmOverwrite(info.rel);
           if (!go) {
@@ -7846,6 +9773,8 @@
           date: meta.date.v,
           cats: splitList(meta.categories.v),
           tags: splitList(meta.tags.v),
+          /* 这次写进去的键名:下次发布靠它区分「插件写的」和「用户手写的」 */
+          fmKeys: fmMerged.keys,
           updatedAt: Date.now(),
         };
         this.data.hexoMappings[docId] = record;
@@ -8365,6 +10294,61 @@
               : `<button type="button" class="LightgardenSetBtn" data-role="s-lumina-import"${found ? "" : " disabled"}>${lgIcon("iconAdd")}导入</button>`}
           </div>`;
       }
+      if (it.type === "qftags") {
+        return `<div class="LightgardenSetText">
+            <input type="text" class="LightgardenSetInput LightgardenSetInput--wide"
+                   data-text-key="${escHtml(it.key)}" value="${escHtml(v.value)}"
+                   placeholder="${escHtml(it.placeholder || "")}" spellcheck="false" autocomplete="off">
+            <button type="button" class="LightgardenSetBtn" data-role="s-qf-tags">${lgIcon("iconTag")}选标签</button>
+          </div>`;
+      }
+      if (it.type === "qfdate") {
+        return `<div class="LightgardenSetText">
+            <input type="date" class="LightgardenSetInput" data-text-key="${escHtml(it.key)}"
+                   value="${escHtml(v.value)}" aria-label="起始日期">
+            ${v.value ? `<button type="button" class="LightgardenSetBtn" data-role="s-qf-since-clear">${lgIcon("iconClear")}清除</button>` : ""}
+          </div>`;
+      }
+      if (it.type === "qfpath") {
+        const hit = this._qfRecordsFile();
+        const tip = hit.ok ? `当前读取：${hit.file}` : hit.reason;
+        return `<div class="LightgardenQf">
+            <div class="LightgardenSetText">
+              <input type="text" class="LightgardenSetInput LightgardenSetInput--wide"
+                     data-text-key="${escHtml(it.key)}" value="${escHtml(v.value)}"
+                     placeholder="留空自动找 siyuan-lumina 的数据目录" spellcheck="false" autocomplete="off">
+              <button type="button" class="LightgardenSetBtn" data-role="s-qf-check">${lgIcon("iconShieldCheck")}检测</button>
+            </div>
+            <div class="LightgardenQf__tip${hit.ok ? " is-on" : ""}" title="${escHtml(tip)}">${escHtml(tip)}</div>
+          </div>`;
+      }
+      if (it.type === "logdoc") {
+        /* 多篇文档：一行一篇（标题 + 当前标记 + ×），末尾「添加文档」。
+           这一项是 block 布局，控件占满整行，所以列表能横着排开 */
+        const box = this._tlDocs();
+        const rows = box.docs.map((d) => {
+          const tags = Array.isArray(d.tags) ? d.tags : [];
+          return `
+          <div class="LightgardenTl__doc${d.id === box.active ? " LightgardenTl__doc--on" : ""}">
+            <span class="LightgardenTl__docName" title="${escHtml(d.title || "无标题文档")}">${escHtml(d.title || "无标题文档")}</span>
+            ${tags.length
+              ? `<span class="LightgardenTl__docTags" title="${escHtml(tags.map((t) => "#" + t).join(" "))}">${tags.map((t) => `<span class="LightgardenTl__docTag">#${escHtml(t)}</span>`).join("")}</span>`
+              : ""}
+            ${d.id === box.active ? `<span class="LightgardenTl__docMeta">当前</span>` : ""}
+            <button type="button" class="LightgardenTl__docTagBtn${tags.length ? " is-on" : ""}"
+                    data-role="s-log-tag" data-id="${escHtml(d.id)}"
+                    title="设置这篇时间轴「从清风添加」时接收哪些标签">${lgIcon("iconTag")}${tags.length ? "改标签" : "清风标签"}</button>
+            <button type="button" class="LightgardenTl__docDel" data-role="s-log-del"
+                    data-id="${escHtml(d.id)}" title="从列表移除（文档本身不动）">${lgIcon("iconClose")}</button>
+          </div>`;
+        }).join("");
+        return `<div class="LightgardenTl__docs">
+            ${rows || `<div class="LightgardenTl__docEmpty">还没有添加文档</div>`}
+            <button type="button" class="LightgardenTl__docAdd" data-role="s-log-pick">
+              ${lgIcon("iconAdd")}<span>添加文档</span>
+            </button>
+          </div>`;
+      }
       if (it.type === "text") {
         return `<div class="LightgardenSetText">
             <input type="text" class="LightgardenSetInput${it.wide ? " LightgardenSetInput--wide" : ""}"
@@ -8425,7 +10409,56 @@
       else if (pane.key === "display") this._wirePaneDisplay(box);
       else if (pane.key === "hexo") this._wirePaneHexo(box);
       else if (pane.key === "lumina") this._wirePaneLumina(box);
+      else if (pane.key === "logs") this._wirePaneLogs(box);
       else this._wirePaneData(box);
+      /* 文本框(INPUT)统一按 data-text-key 接线,不管落在哪一栏 ——
+         以前只在 Hexo 那一栏里接,账号栏新加的 PAT 框就点不动 */
+      this._wireTextInputs(box);
+    }
+
+    /* 文本框:边打边存。只挂 change 的话要等失焦才触发,
+       输入完直接刷新 / 关掉思源,值就没了(用户就是这么丢过博客根目录的) */
+    _wireTextInputs(box) {
+      box.querySelectorAll("[data-text-key]").forEach((el) => {
+        const key = el.dataset.textKey;
+        /* 打字中途一晃神就有 300ms 的停顿,足够把值落盘 */
+        const soft = () => {
+          if (this._textTimer) clearTimeout(this._textTimer);
+          this._textTimer = setTimeout(() => {
+            this._textTimer = null;
+            this._flushSave();
+          }, 300);
+        };
+        const apply = (immediate) => {
+          const value = el.value.trim();
+          if (this.data[key] === value) return;
+          this.data[key] = value;
+          if (immediate) this._flushSave();
+          else soft();
+        };
+        el.addEventListener("input", () => apply(false));
+        el.addEventListener("change", () => apply(true));
+        el.addEventListener("blur", () => apply(true));
+        el.addEventListener("keydown", (e) => {
+          if (e.key === "Enter") { e.preventDefault(); el.blur(); }
+        });
+      });
+    }
+
+    /* 时间轴设置：添加文档（多选弹窗）+ 一篇一篇移出列表 */
+    _wirePaneLogs(box) {
+      const pick = box.querySelector('[data-role="s-log-pick"]');
+      if (pick) pick.addEventListener("click", () => this._tlPickDoc());
+      box.querySelectorAll('[data-role="s-log-del"]').forEach((btn) => {
+        btn.addEventListener("click", () => {
+          this._tlRemoveDoc(btn.dataset.id);
+          this._paintSetMain();
+        });
+      });
+      /* 每篇时间轴绑定哪些清风标签（「从清风添加」按它筛选） */
+      box.querySelectorAll('[data-role="s-log-tag"]').forEach((btn) => {
+        btn.addEventListener("click", () => this._tlOpenDocTagPicker(btn.dataset.id));
+      });
     }
 
     /* 说说设置：只有「导入 / 重新导入 / 移除」三件事。
@@ -8451,6 +10484,38 @@
           this._paintSetMain();
         });
       }
+      /* 清风数据目录:先落盘再检测,免得刚输入完就点「检测」读到旧值 */
+      const qfCheck = box.querySelector('[data-role="s-qf-check"]');
+      if (qfCheck) {
+        qfCheck.addEventListener("click", () => {
+          const inp = box.querySelector('[data-text-key="qfDataDir"]');
+          if (inp) {
+            this.data.qfDataDir = inp.value.trim();
+            this._flushSave();
+          }
+          this._qfCheckDir();
+          /* 重画一次，让下面那行「当前读取」跟着换 */
+          this._paintSetMain();
+        });
+      }
+      /* 同步图片的开关(与发布默认值那栏一样:拨一下存一次) */
+      const qfImages = box.querySelector('[data-role="t-qfWithImages"]');
+      if (qfImages) {
+        qfImages.addEventListener("change", () => {
+          this.data.qfWithImages = qfImages.checked;
+          this._flushSave();
+        });
+      }
+      const qfTags = box.querySelector('[data-role="s-qf-tags"]');
+      if (qfTags) qfTags.addEventListener("click", () => this._qfOpenTagPicker());
+      const qfSinceClear = box.querySelector('[data-role="s-qf-since-clear"]');
+      if (qfSinceClear) {
+        qfSinceClear.addEventListener("click", () => {
+          this.data.qfSince = "";
+          this._flushSave();
+          this._paintSetMain();
+        });
+      }
     }
 
     _wirePaneAccount(box) {
@@ -8461,6 +10526,8 @@
       logoutBtn.addEventListener("click", () => {
         confirm(`${NAME} · 退出登录`, "将清除本机保存的博客园令牌与账号信息(博客园上的博文不受影响)。继续吗?", () => {
           this.data.pat = "";
+          /* PAT 也是凭据,一起清掉 —— 题图/高级选项在重新登录后需要再填一次 */
+          this.data.cnbPat = "";
           this.data.metaUsername = "";
           this.data.user = null;
           this._flushSave();
@@ -8632,34 +10699,7 @@
     }
 
     _wirePaneHexo(box) {
-      box.querySelectorAll("[data-text-key]").forEach((el) => {
-        const key = el.dataset.textKey;
-        /* 边打边存:只挂 change 的话,change 要等失焦才触发 ——
-           输入完直接刷新/关掉思源,值就没了(用户就是这么丢的博客根目录)。
-           打字中途一晃神就有 300ms 的停顿,足够把值落盘 */
-        const soft = () => {
-          if (this._textTimer) clearTimeout(this._textTimer);
-          this._textTimer = setTimeout(() => {
-            this._textTimer = null;
-            this._flushSave();
-          }, 300);
-        };
-        const apply = (immediate) => {
-          const value = el.value.trim();
-          if (this.data[key] === value) return;
-          this.data[key] = value;
-          if (immediate) this._flushSave();
-          else soft();
-        };
-        el.addEventListener("input", () => apply(false));
-        el.addEventListener("change", () => apply(true));
-        el.addEventListener("blur", () => apply(true));
-        el.addEventListener("keydown", (e) => {
-          if (e.key === "Enter") { e.preventDefault(); el.blur(); }
-        });
-      });
-
-      ["hexoAutoDeploy", "hexoKeepFolder", "hexoFixedAttrsOn"].forEach((key) => {
+      ["hexoAutoDeploy", "hexoKeepFolder", "hexoShowTopFolder", "hexoFixedAttrsOn", "hexoKeepManualFm"].forEach((key) => {
         const input = box.querySelector(`[data-role="t-${key}"]`);
         if (!input) return;
         input.addEventListener("change", () => {
@@ -9061,6 +11101,7 @@
       main.innerHTML = `
         <div class="LightgardenView LightgardenYml">
           <div data-role="yml-compose"></div>
+          <div class="LightgardenViewSearch" data-role="yml-search"></div>
           <div class="LightgardenYml__form" data-role="yml-body"></div>
         </div>`;
 
@@ -9090,6 +11131,7 @@
     _ymlPaint() {
       if (!this._ymlEl) return;
       const top = this._ymlEl.scrollTop;
+      this._ymlPaintSearch();
       this._ymlPaintList();
       this._ymlEl.scrollTop = top;
       const st = this._ymlState();
@@ -9101,6 +11143,23 @@
         );
         if (hit && typeof hit.focus === "function") hit.focus();
       }
+    }
+
+    /* 搜索条：能编辑这份数据时才出现；已经画好就只同步值，不重建 —— 不然焦点会丢 */
+    _ymlPaintSearch() {
+      if (!this._ymlEl) return;
+      const box = this._ymlEl.querySelector('[data-role="yml-search"]');
+      if (!box) return;
+      const st = this._ymlState();
+      const show = !!(this.data.blogYaml.files.length && st.doc && st.doc.ok);
+      if (!show) { if (box.innerHTML) box.innerHTML = ""; return; }
+      const cur = String(this._ui.ymlSearch || "");
+      const inp = box.querySelector('input[data-role="yml-search"]');
+      if (inp) {
+        if (inp.value !== cur) inp.value = cur;
+        return;
+      }
+      box.innerHTML = lgSearchBar("yml", cur, "搜索碎碎念：正文 / 日期 / 标签 / 地点");
     }
 
     _ymlPaintList() {
@@ -9126,7 +11185,7 @@
       }
       const reg = { nodes: new Map(), items: new Map(), seqs: new Map(), seqMeta: new Map(), n: 0, d: 0, s: 0 };
       st.reg = reg;
-      box.innerHTML = ymlFormHtml(st.doc, reg, { editingItem: st.editingItem });
+      box.innerHTML = ymlFormHtml(st.doc, reg, { editingItem: st.editingItem, search: this._ui.ymlSearch });
     }
 
     /* ---------- 输入区 ---------- */
@@ -9189,6 +11248,354 @@
         });
       }
       return { kind: "map", entries: entries, line: null, endLine: null, indent: 4 };
+    }
+
+    /* ============================================================
+     * 从清风视图（siyuan-lumina）添加碎碎念
+     *
+     * 只读对方的数据：清风记录在 <工作空间>/data/storage/petal/siyuan-lumina/ 下，
+     * 读出来 → 按「屏蔽标签 / 起始日期」过滤 → 弹窗里勾选 → 写进 lumina.yml。
+     * 落盘仍走 _ymlFlush，所以注释、排版和「发布到 Hexo」那套完全一致。
+     * ============================================================ */
+
+    /* 找到清风记录文件。支持四种填法:
+       ① 留空 → 当前工作空间的 petal 目录
+       ② 插件目录(…/data/plugins/siyuan-lumina) → 换算到 …/data/storage/petal/siyuan-lumina
+       ③ petal 数据目录 / 工作空间根 → 往下找
+       ④ 直接填记录文件本身 */
+    _qfRecordsFile() {
+      const env = hexoNodeEnv();
+      if (!env) return { ok: false, reason: "当前环境读不到本地文件 —— 请在思源桌面端使用" };
+      const dirs = [];
+      const files = [];
+      const addDir = (p) => { if (p && dirs.indexOf(p) < 0) dirs.push(p); };
+      const addFile = (p) => { if (p && files.indexOf(p) < 0) files.push(p); };
+
+      const expand = (p) => {
+        const clean = String(p || "").replace(/[\\/]+$/, "");
+        if (!clean) return;
+        let isFile = false;
+        try { isFile = env.fs.existsSync(clean) && env.fs.statSync(clean).isFile(); } catch (e) { /* 当目录试 */ }
+        if (isFile) { addFile(clean); return; }
+        addDir(clean);
+        const parent = env.path.dirname(clean);
+        /* 填的是插件目录:…/data/plugins/siyuan-lumina → …/data/storage/petal/siyuan-lumina */
+        if (/[\\/]plugins$/i.test(parent)) {
+          addDir(joinPath(env.path, env.path.dirname(parent), "storage", "petal", "siyuan-lumina"));
+        }
+        /* 填的是工作空间根 / data 目录 */
+        addDir(joinPath(env.path, clean, "data", "storage", "petal", "siyuan-lumina"));
+        addDir(joinPath(env.path, clean, "storage", "petal", "siyuan-lumina"));
+      };
+
+      const raw = String(this.data.qfDataDir || "").trim();
+      if (raw) expand(raw);
+      const ws = workspaceDir();
+      if (ws) expand(joinPath(env.path, ws, "data", "storage", "petal", "siyuan-lumina"));
+
+      for (let i = 0; i < files.length; i++) {
+        if (fileExists(files[i])) return { ok: true, file: files[i] };
+      }
+      for (let i = 0; i < dirs.length; i++) {
+        for (let j = 0; j < QF_RECORD_NAMES.length; j++) {
+          const f = joinPath(env.path, dirs[i], QF_RECORD_NAMES[j]);
+          if (fileExists(f)) return { ok: true, file: f };
+        }
+      }
+      return {
+        ok: false,
+        reason: raw
+          ? `在「${raw}」里没找到清风数据（lumina-records）`
+          : "没找到清风数据 —— 先装好 siyuan-lumina，或在设置里指定它的目录",
+      };
+    }
+
+    _qfRead() {
+      const hit = this._qfRecordsFile();
+      if (!hit.ok) return hit;
+      try {
+        const text = String(hexoNodeEnv().fs.readFileSync(hit.file, "utf8"));
+        const obj = JSON.parse(text);
+        const notes = Array.isArray(obj && obj.breezeNotes) ? obj.breezeNotes : [];
+        return { ok: true, file: hit.file, notes: notes };
+      } catch (e) {
+        return { ok: false, reason: `读不出清风数据：${errText(e)}` };
+      }
+    }
+
+    _qfBlockTags() {
+      return String(this.data.qfBlockTags || "").split(/[,，、\s]+/)
+        .map((t) => t.replace(/^#+/, "").trim())
+        .filter(Boolean);
+    }
+
+    _qfSince() {
+      const s = String(this.data.qfSince || "").trim();
+      return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : "";
+    }
+
+    /* 现在 lumina.yml 里已经在的条目（日期 + 正文），弹窗里标「已在博客数据」 */
+    _qfExistingKeys() {
+      const set = new Set();
+      const seq = this._ymlNotesSeq();
+      ((seq && seq.items) || []).forEach((it) => {
+        if (!it || !it.node) return;
+        set.add(qfNoteKey(ymlScalarOf(it.node, "date"), ymlScalarOf(it.node, "content")));
+      });
+      return set;
+    }
+
+    _qfCheckDir() {
+      const read = this._qfRead();
+      if (!read.ok) { showMessage(`${NAME}:${read.reason}`, "error"); return; }
+      showMessage(`${NAME}:已找到 ${read.notes.length} 条清风记录`);
+    }
+
+    /* 屏蔽标签选择器:把清风里出现过的标签列出来,勾上的就不参与同步 */
+    _qfOpenTagPicker() {
+      const read = this._qfRead();
+      if (!read.ok) { showMessage(`${NAME}:${read.reason}`, "error"); return; }
+      const blocked = this._qfBlockTags();
+      const counts = new Map();
+      read.notes.forEach((raw) => {
+        qfNoteView(raw).tags.forEach((t) => counts.set(t, (counts.get(t) || 0) + 1));
+      });
+      const tags = [...counts.keys()].sort((a, b) => (counts.get(b) - counts.get(a)) || a.localeCompare(b));
+      if (!tags.length) { showMessage(`${NAME}:清风里还没有标签`, "error"); return; }
+      const rows = tags.map((t) => `
+        <label class="LightgardenModalList__opt">
+          <input type="checkbox" data-qf-tag="${escHtml(t)}" ${blocked.indexOf(t) >= 0 ? "checked" : ""}>
+          <span class="LightgardenModalList__txt">#${escHtml(t)}</span>
+          <span class="LightgardenYml__qfCount">${counts.get(t)}</span>
+        </label>`).join("");
+      this._openModal({
+        title: "屏蔽哪些标签",
+        bodyHtml: `<div class="LightgardenYml__qfRule">勾上的标签不会出现在「从清风视图添加」里。标签只用来筛选，同步过去的正文里不会带 #标签，也不会写进 tags。清风里现在有 ${tags.length} 个标签。</div>
+          <div class="LightgardenModalList">${rows}</div>`,
+        footHtml: `<button type="button" class="LightgardenBtn LightgardenBtn--ghost LightgardenBtn--small" data-role="modal-close">取消</button>
+          <button type="button" class="LightgardenBtn LightgardenBtn--primary LightgardenBtn--small" data-role="modal-ok">保存</button>`,
+        onConfirm: (mask) => {
+          const picked = [...mask.querySelectorAll("input[data-qf-tag]:checked")].map((el) => el.dataset.qfTag);
+          this.data.qfBlockTags = picked.join(", ");
+          this._flushSave();
+          this._paintSetMain();
+        },
+      });
+    }
+
+    /* 弹窗:列出清风记录,勾选要哪几条 */
+    _qfOpenPicker() {
+      const st = this._ymlState();
+      if (!st.file || !st.doc || !st.doc.ok) {
+        showMessage(`${NAME}:先去「设置 → 说说设置」导入 lumina.yml`, "error");
+        return;
+      }
+      if (!this._ymlNotesSeq()) {
+        showMessage(`${NAME}:lumina.yml 里没有 notes 列表`, "error");
+        return;
+      }
+      const read = this._qfRead();
+      if (!read.ok) { showMessage(`${NAME}:${read.reason}`, "error"); return; }
+
+      const blocked = this._qfBlockTags();
+      const since = this._qfSince();
+      const exists = this._qfExistingKeys();
+      const rows = [];
+      let hiddenTag = 0, hiddenSince = 0, done = 0;
+      read.notes.forEach((raw) => {
+        const n = qfNoteView(raw);
+        if (!n.time || (!n.content && !n.images.length)) return;
+        if (since && n.time.slice(0, 10) < since) { hiddenSince++; return; }
+        if (blocked.length && n.tags.some((t) => blocked.indexOf(t) >= 0)) { hiddenTag++; return; }
+        const isDone = exists.has(qfNoteKey(n.time, n.content));
+        if (isDone) done++;
+        rows.push({ note: n, done: isDone });
+      });
+      rows.sort((a, b) => String(b.note.time).localeCompare(String(a.note.time)));
+
+      const summary = [`可选 ${rows.filter((r) => !r.done).length} 条`];
+      if (done) summary.push(`已在博客数据 ${done}`);
+      if (hiddenTag) summary.push(`屏蔽标签 ${hiddenTag}`);
+      if (hiddenSince) summary.push(`早于 ${since} 的 ${hiddenSince}`);
+
+      const rowHtml = rows.map((r, i) => {
+        const n = r.note;
+        /* 标签不展示：它只参与「屏蔽标签」筛选，不会跟着同步过去 */
+        const img = n.images.length
+          ? `<span class="LightgardenYml__qfBadge">${lgIcon("iconImage")}${n.images.length}</span>`
+          : "";
+        const arch = n.archived ? `<span class="LightgardenYml__qfBadge">已归档</span>` : "";
+        const doneBadge = r.done ? `<span class="LightgardenYml__qfBadge LightgardenYml__qfBadge--on">已在博客数据</span>` : "";
+        return `<label class="LightgardenYml__qfRow${r.done ? " LightgardenYml__qfRow--done" : ""}">
+            <input type="checkbox" data-qf-idx="${i}" ${r.done ? "disabled" : ""}>
+            <span class="LightgardenYml__qfBody">
+              <span class="LightgardenYml__qfTop">${escHtml(n.time)}${arch}${doneBadge}</span>
+              ${n.content ? `<span class="LightgardenYml__qfText">${escHtml(n.content)}</span>` : ""}
+              ${img ? `<span class="LightgardenYml__qfMeta">${img}</span>` : ""}
+            </span>
+          </label>`;
+      }).join("");
+
+      /* 「保持原样」下清风图片的路径在博客上打不开，提前说清楚，别让人以为丢了 */
+      const imgMode = String(this.data.hexoImageMode || "").trim() || HEXO_DEFAULTS.hexoImageMode;
+      const imgTip = imgMode === "keep" ? "「本地图片处理」现在是保持原样，清风图片不会同步；" : "";
+      const rules = since || blocked.length || imgTip
+        ? `<div class="LightgardenYml__qfRule">${since ? `只同步 ${escHtml(since)} 之后的记录；` : ""}${blocked.length ? `已屏蔽标签：${blocked.map((t) => "#" + escHtml(t)).join(" ")}；` : ""}${imgTip}这些规则在「设置 → 说说设置 → 清风视图同步」里改。</div>`
+        : "";
+
+      this._openModal({
+        title: "从清风视图添加",
+        wide: true,
+        bodyHtml: rows.length
+          ? `<div class="LightgardenYml__qf">
+              <div class="LightgardenYml__qfHead">
+                <span class="LightgardenYml__qfHint">${summary.join(" · ")}</span>
+                <span class="LightgardenYml__qfTools">
+                  <button type="button" class="LightgardenYml__qfTool" data-role="qf-all">全选</button>
+                  <button type="button" class="LightgardenYml__qfTool" data-role="qf-none">清空</button>
+                </span>
+              </div>
+              ${rules}
+              <div class="LightgardenYml__qfList" data-role="qf-list">${rowHtml}</div>
+            </div>`
+          : `<div class="LightgardenYml__qf">
+              <div class="LightgardenYml__qfHead"><span class="LightgardenYml__qfHint">${summary.join(" · ")}</span></div>
+              ${rules}
+              <div class="LightgardenYml__qfEmpty">没有可以添加的清风记录${done ? "（都已经在博客数据里了）" : ""}</div>
+            </div>`,
+        footHtml: `<button type="button" class="LightgardenBtn LightgardenBtn--ghost LightgardenBtn--small" data-role="modal-close">取消</button>
+          <button type="button" class="LightgardenBtn LightgardenBtn--primary LightgardenBtn--small" data-role="qf-ok" disabled>添加所选</button>`,
+        onMount: (mask, close) => {
+          const list = mask.querySelector('[data-role="qf-list"]');
+          const ok = mask.querySelector('[data-role="qf-ok"]');
+          const sync = () => {
+            const n = list ? list.querySelectorAll("input[data-qf-idx]:checked").length : 0;
+            ok.textContent = n ? `添加所选（${n}）` : "添加所选";
+            ok.disabled = !n;
+          };
+          if (list) list.addEventListener("change", sync);
+          const all = mask.querySelector('[data-role="qf-all"]');
+          if (all) all.addEventListener("click", () => {
+            mask.querySelectorAll("input[data-qf-idx]:not(:disabled)").forEach((el) => { el.checked = true; });
+            sync();
+          });
+          const none = mask.querySelector('[data-role="qf-none"]');
+          if (none) none.addEventListener("click", () => {
+            mask.querySelectorAll("input[data-qf-idx]").forEach((el) => { el.checked = false; });
+            sync();
+          });
+          if (ok) ok.addEventListener("click", async () => {
+            const picked = [...mask.querySelectorAll("input[data-qf-idx]:checked")]
+              .map((el) => rows[Number(el.dataset.qfIdx)])
+              .filter((r) => r && !r.done);
+            if (!picked.length) return;
+            /* 有图时要走图床 / 博客园上传，可能要等几秒：按钮先变成「处理中」 */
+            ok.disabled = true;
+            ok.textContent = "处理中…";
+            try {
+              await this._qfApply(picked);
+            } finally {
+              close();
+            }
+          });
+        },
+      });
+    }
+
+    /* 选中行 → lumina.yml 的新条目。
+       注意不带 tags：清风的标签只用来做「屏蔽标签」筛选，
+       同步过来的正文里 #标签 也已经被去掉了，博客那边只留纯文字。 */
+    _qfNoteNode(n, urls) {
+      const entries = [];
+      const mk = (key, value) => ({ key: key, keyLine: null, value: ymlEmptyScalar(value) });
+      entries.push(mk("date", n.time));
+      entries.push(mk("content", n.content));
+      if (urls.length) {
+        entries.push({
+          key: "images", keyLine: null,
+          value: { kind: "seq", items: urls.map((u) => ({ node: ymlEmptyScalar(u), line: null, endLine: null })), line: null, endLine: null, indent: 6 },
+        });
+      }
+      return { kind: "map", entries: entries, line: null, endLine: null, indent: 4 };
+    }
+
+    /* 清风图片 → 博客可用的地址。
+       去哪里跟「Hexo 博客 → 本地图片处理」完全一致(复用 uploadCoverImage 那条路):
+         图床(PicGo) → 上传后拿远端地址
+         博客园图床   → 上传后拿博客园地址
+         复制到仓库   → 复制进图片目录,写 /images/…
+         保持原样     → 清风里的路径在博客上打不开,直接跳过 */
+    async _qfImageUrl(p) {
+      const raw = String(p || "").trim();
+      if (!raw) return { url: "" };
+      if (/^(https?:|data:)/i.test(raw)) return { url: raw };
+      if (this.data.qfWithImages === false) return { url: "" };
+      const env = hexoNodeEnv();
+      const ws = workspaceDir();
+      if (!env || !ws) return { url: "", fail: true, reason: "当前环境读不到本地文件" };
+      const mode = String(this.data.hexoImageMode || "").trim() || HEXO_DEFAULTS.hexoImageMode;
+      if (mode === "keep") return { url: "" };
+      const rel = raw.replace(/^\/+/, "");
+      let src = "";
+      if (/^(public|assets)\//.test(rel)) src = joinPath(env.path, ws, "data", rel);
+      else if (rel.indexOf("data/storage/petal/siyuan-lumina/") === 0) src = joinPath(env.path, ws, rel);
+      else return { url: "", fail: true, reason: "图片不在工作空间里" };
+      if (!fileExists(src)) return { url: "", fail: true, reason: "源文件不存在" };
+      let bytes;
+      try {
+        bytes = env.fs.readFileSync(src);
+      } catch (e) {
+        return { url: "", fail: true, reason: errText(e) };
+      }
+      try {
+        const url = await uploadCoverImage(this, { bytes: bytes, name: env.path.basename(src) }, () => {});
+        return url ? { url: url } : { url: "", fail: true, reason: "上传后没拿到地址" };
+      } catch (e) {
+        return { url: "", fail: true, reason: errText(e) };
+      }
+    }
+
+    async _qfApply(picked) {
+      const st = this._ymlState();
+      const seq = this._ymlNotesSeq();
+      if (!seq || !st.doc || !st.doc.ok) {
+        showMessage(`${NAME}:lumina.yml 还没准备好`, "error");
+        return 0;
+      }
+      const firstDisk = (seq.items || []).find((it) => it.line != null);
+      const anchor = firstDisk ? firstDisk.line : (seq.line == null ? 0 : seq.line + 1);
+      const indent = seq.indent == null ? 2 : seq.indent;
+      const withImages = this.data.qfWithImages !== false;
+      let missing = 0;
+      let firstReason = "";
+      const newItems = [];
+      for (const r of picked) {
+        const n = r.note;
+        const urls = [];
+        for (const p of (n.images || [])) {
+          const res = await this._qfImageUrl(p);
+          if (res && res.url) {
+            urls.push(res.url);
+          } else if (withImages && res && res.fail) {
+            missing++;
+            if (!firstReason && res.reason) firstReason = res.reason;
+          }
+        }
+        const node = this._qfNoteNode(n, urls);
+        newItems.push({ node: node, line: null, endLine: null });
+        st.pending.items.push({ itemNode: node, at: anchor, indent: indent });
+      }
+      seq.items = newItems.concat(seq.items || []);
+      this._ymlPaintList();
+      const wrote = this._ymlFlush();
+      const extra = missing ? `，${missing} 张图片没处理好已跳过${firstReason ? `（${firstReason}）` : ""}` : "";
+      showMessage(
+        wrote
+          ? `${NAME}:已从清风添加 ${newItems.length} 条${extra}`
+          : `${NAME}:已添加 ${newItems.length} 条，但写文件失败，下次发布会补上${extra}`,
+        wrote ? undefined : "error"
+      );
+      return newItems.length;
     }
 
     /* 输入区里那个「加标签 / 加图片」的展开行 */
@@ -9480,6 +11887,12 @@
       /* 输入区 */
       if (t.dataset.role === "yml-compose-text") { st.compose.text = t.value; return; }
       if (t.dataset.role === "yml-compose-rowinput") return;
+      /* 搜索框：只重画列表，输入框本身不动（焦点、光标都在） */
+      if (t.dataset.role === "yml-search") {
+        this._ui.ymlSearch = t.value;
+        this._ymlPaintList();
+        return;
+      }
 
       if (t.dataset.role !== "yml-scalar") return;
       if (!st.reg) return;
@@ -9516,8 +11929,20 @@
       const btn = ev.target && ev.target.closest ? ev.target.closest("[data-role]") : null;
       if (!btn || !this._ymlEl || !this._ymlEl.contains(btn)) return;
       const role = btn.dataset.role;
+      if (role === "yml-search-clear") {
+        this._ui.ymlSearch = "";
+        const inp = this._ymlEl.querySelector('input[data-role="yml-search"]');
+        if (inp) {
+          inp.value = "";
+          if (typeof inp.focus === "function") inp.focus();
+        }
+        this._ymlPaintList();
+        return;
+      }
       if (role === "yml-reload") {
         this._ymlReload();
+      } else if (role === "yml-qf") {
+        this._qfOpenPicker();
       } else if (role === "yml-publish") {
         this._ymlPublish();
       } else if (role === "yml-compose-send") {
@@ -9579,6 +12004,13 @@
       rows.push({ sep: true });
       rows.push({ icon: "iconTrashcan", label: "删除这条", danger: true, act: () => this._ymlDel(did) });
 
+      this._popMenu(rows, anchor);
+      void st;
+    }
+
+    /* 自绘弹层：碎碎念和日志共用一套（都走 _ymlMenuEl，天然互斥，不会同时开两个）。
+       rows = [{ icon, label, act, danger }] 或 { sep: true } */
+    _popMenu(rows, anchor) {
       this._ymlCloseMenu();
       const box = document.createElement("div");
       box.className = "LightgardenYml__menu";
@@ -9596,7 +12028,7 @@
       const vh = window.innerHeight || 800;
       const vw = window.innerWidth || 1280;
       box.style.top = (rect.bottom + 4 + mh > vh ? Math.max(4, rect.top - mh - 4) : rect.bottom + 4) + "px";
-      let left = rect.left - 120;
+      let left = rect.right - mw;
       if (left + mw > vw - 4) left = vw - mw - 4;
       if (left < 4) left = 4;
       box.style.left = Math.round(left) + "px";
@@ -9622,7 +12054,6 @@
         document.addEventListener("click", this._ymlMenuOff, true);
         document.addEventListener("keydown", this._ymlMenuEsc, true);
       }, 0);
-      void st;
     }
 
     _ymlCloseMenu() {
@@ -9641,30 +12072,277 @@
       this._ymlMenuEl = null;
     }
 
-    /* 一个轻量的输入弹窗，改时间 / 地点 / 标签都用它 */
+    /* 一个轻量的输入弹窗，地点 / 标签 / 正文都用它；改时间走 _openDateTimePicker。
+       multiline 时换成 textarea —— 日志那条正文常是好几行，单行框里改不了换行 */
     _ymlPrompt(title, opts) {
       const o = opts || {};
       return new Promise((resolve) => {
         let decided = false;
         const done = (v) => { if (!decided) { decided = true; resolve(v); } };
+        const isEditor = !!o.multiline;
+        const ctrl = isEditor
+          ? `<textarea class="LightgardenTextarea LightgardenYml__promptArea" data-role="yml-prompt-input"
+                     rows="${Number(o.rows) || 8}" placeholder="${escHtml(o.placeholder || "")}"
+                     spellcheck="false">${escHtml(o.value || "")}</textarea>`
+          : `<input class="LightgardenInput" data-role="yml-prompt-input" type="${o.type || "text"}"
+                     value="${escHtml(o.value || "")}" placeholder="${escHtml(o.placeholder || "")}" spellcheck="false">`;
+        const bodyHtml = isEditor
+          ? `<div class="LightgardenYml__prompt LightgardenYml__prompt--editor">
+              <div class="LightgardenYml__editorHead">
+                <span class="LightgardenYml__editorLabel">${escHtml(o.label || "内容")}</span>
+                <span class="LightgardenYml__editorMeta" data-role="prompt-meta"></span>
+              </div>
+              ${ctrl}
+              <div class="LightgardenYml__editorFoot">
+                <span>${escHtml(o.hint || "支持换行 · 内容会原样写回")}</span>
+                <span class="LightgardenYml__editorKeys">Ctrl + Enter 保存</span>
+              </div>
+            </div>`
+          : `<div class="LightgardenYml__prompt">
+              ${ctrl}
+              ${o.hint ? `<div class="LightgardenYml__hint">${escHtml(o.hint)}</div>` : ""}
+            </div>`;
         this._openModal({
           title: title,
-          bodyHtml: `<div class="LightgardenYml__prompt">
-              <input class="LightgardenInput" data-role="yml-prompt-input" type="${o.type || "text"}"
-                     value="${escHtml(o.value || "")}" placeholder="${escHtml(o.placeholder || "")}" spellcheck="false">
-              ${o.hint ? `<div class="LightgardenYml__hint">${escHtml(o.hint)}</div>` : ""}
-            </div>`,
+          bodyHtml: bodyHtml,
           footHtml: `<button type="button" class="LightgardenBtn LightgardenBtn--ghost LightgardenBtn--small" data-role="modal-close">取消</button>
             <button type="button" class="LightgardenBtn LightgardenBtn--primary LightgardenBtn--small" data-role="modal-ok">${escHtml(o.okText || "确定")}</button>`,
           stack: true,
+          modalClass: o.modalClass || (isEditor ? "LightgardenModal--editor" : ""),
           onMount: (mask) => {
             const inp = mask.querySelector('[data-role="yml-prompt-input"]');
-            if (inp) setTimeout(() => { try { inp.focus(); if (inp.select) inp.select(); } catch (e) { /* 忽略 */ } }, 30);
+            if (!inp) return;
+            const updateMeta = () => {
+              const meta = mask.querySelector('[data-role="prompt-meta"]');
+              if (!meta) return;
+              const text = String(inp.value || "");
+              const chars = Array.from(text).length;
+              const lines = text ? text.split(/\r?\n/).length : 1;
+              meta.textContent = `${chars} 字 · ${lines} 行`;
+            };
+            if (isEditor) {
+              updateMeta();
+              inp.addEventListener("input", updateMeta);
+              inp.addEventListener("keydown", (ev) => {
+                if ((ev.ctrlKey || ev.metaKey) && (ev.key === "Enter" || ev.key === "NumpadEnter")) {
+                  ev.preventDefault();
+                  const ok = mask.querySelector('[data-role="modal-ok"]');
+                  if (ok) ok.click();
+                }
+              });
+            }
+            setTimeout(() => {
+              try {
+                inp.focus();
+                if (isEditor) {
+                  const end = String(inp.value || "").length;
+                  inp.setSelectionRange(end, end);
+                } else if (inp.select) {
+                  inp.select();
+                }
+              } catch (e) { /* 忽略 */ }
+            }, 30);
           },
           onConfirm: (mask) => {
             const inp = mask.querySelector('[data-role="yml-prompt-input"]');
             done(inp ? String(inp.value || "") : "");
           },
+          onClose: () => done(null),
+        });
+      });
+    }
+
+    _openDateTimePicker(title, opts) {
+      const o = opts || {};
+      const pad = (n) => String(n).padStart(2, "0");
+      const weekNames = ["日", "一", "二", "三", "四", "五", "六"];
+      const nowParts = () => {
+        const d = new Date();
+        return { y: d.getFullYear(), m: d.getMonth(), d: d.getDate(), h: d.getHours(), mi: d.getMinutes() };
+      };
+      const fallback = nowParts();
+      const initial = (() => {
+        const m = String(o.value == null ? "" : o.value).trim()
+          .match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{2}))?/);
+        if (!m) return fallback;
+        const y = +m[1], mo = +m[2] - 1, day = +m[3];
+        const probe = new Date(y, mo, day);
+        if (probe.getFullYear() !== y || probe.getMonth() !== mo || probe.getDate() !== day) return fallback;
+        return {
+          y: y, m: mo, d: day,
+          h: Math.max(0, Math.min(23, +(m[4] || 0))),
+          mi: Math.max(0, Math.min(59, +(m[5] || 0))),
+        };
+      })();
+      let sel = { ...initial };
+      let view = { y: sel.y, m: sel.m };
+
+      const sameDay = (a, b) => a.y === b.y && a.m === b.m && a.d === b.d;
+      const valueText = () => `${sel.y}-${pad(sel.m + 1)}-${pad(sel.d)} ${pad(sel.h)}:${pad(sel.mi)}`;
+      const dateText = () => `${sel.y}年${sel.m + 1}月${sel.d}日`;
+      const weekText = () => `星期${weekNames[new Date(sel.y, sel.m, sel.d).getDay()]}`;
+
+      const gridHtml = () => {
+        const first = new Date(view.y, view.m, 1);
+        const lead = (first.getDay() + 6) % 7;
+        const start = new Date(view.y, view.m, 1 - lead);
+        const today = nowParts();
+        let out = "";
+        for (let i = 0; i < 42; i += 1) {
+          const d = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i);
+          const cur = { y: d.getFullYear(), m: d.getMonth(), d: d.getDate() };
+          const cls = ["LightgardenDateTime__day"];
+          if (cur.m !== view.m) cls.push("LightgardenDateTime__day--out");
+          if (sameDay(cur, sel)) cls.push("LightgardenDateTime__day--on");
+          if (sameDay(cur, today)) cls.push("LightgardenDateTime__day--today");
+          out += `<button type="button" class="${cls.join(" ")}" data-role="dt-pick"
+            data-y="${cur.y}" data-m="${cur.m}" data-d="${cur.d}"
+            aria-label="${cur.y}年${cur.m + 1}月${cur.d}日">${cur.d}</button>`;
+        }
+        return out;
+      };
+
+      const timeColHtml = (role, max, cur) => {
+        let out = "";
+        for (let i = 0; i < max; i += 1) {
+          out += `<button type="button" class="LightgardenDateTime__timeBtn${i === cur ? " LightgardenDateTime__timeBtn--on" : ""}"
+            data-role="${role}" data-v="${i}">${pad(i)}</button>`;
+        }
+        return out;
+      };
+
+      const panelHtml = () => `
+        <div class="LightgardenDateTime__panel">
+          <div class="LightgardenDateTime__cal">
+            <div class="LightgardenDateTime__calHead">
+              <button type="button" class="LightgardenDateTime__nav" data-role="dt-prev" title="上个月">${lgIcon("iconLeft")}</button>
+              <div class="LightgardenDateTime__month">
+                <strong>${view.y}年${view.m + 1}月</strong>
+                <span>${weekText()}</span>
+              </div>
+              <button type="button" class="LightgardenDateTime__nav" data-role="dt-next" title="下个月">${lgIcon("iconRight")}</button>
+            </div>
+            <div class="LightgardenDateTime__week">${["一", "二", "三", "四", "五", "六", "日"].map((w) => `<span>${w}</span>`).join("")}</div>
+            <div class="LightgardenDateTime__grid">${gridHtml()}</div>
+            <div class="LightgardenDateTime__calFoot">
+              <button type="button" class="LightgardenDateTime__quick" data-role="dt-today">今天</button>
+              <button type="button" class="LightgardenDateTime__quick LightgardenDateTime__quick--accent" data-role="dt-now">现在</button>
+            </div>
+          </div>
+          <div class="LightgardenDateTime__side">
+            <div class="LightgardenDateTime__sideTitle">时间</div>
+            <div class="LightgardenDateTime__clock">
+              <div class="LightgardenDateTime__timeCol" data-role="dt-hour-col">${timeColHtml("dt-hour", 24, sel.h)}</div>
+              <span class="LightgardenDateTime__colon">:</span>
+              <div class="LightgardenDateTime__timeCol" data-role="dt-min-col">${timeColHtml("dt-min", 60, sel.mi)}</div>
+            </div>
+            <div class="LightgardenDateTime__sideHint">上下滚动选择</div>
+          </div>
+        </div>`;
+
+      return new Promise((resolve) => {
+        let decided = false;
+        const done = (v) => { if (!decided) { decided = true; resolve(v); } };
+        let root = null;
+        let pop = null;
+        let toggle = null;
+
+        const syncPreview = () => {
+          if (!root) return;
+          const dateEl = root.querySelector('[data-role="dt-date"]');
+          const timeEl = root.querySelector('[data-role="dt-time"]');
+          if (dateEl) dateEl.textContent = `${dateText()} · ${weekText()}`;
+          if (timeEl) timeEl.textContent = `${pad(sel.h)}:${pad(sel.mi)}`;
+        };
+
+        const centerCol = (col) => {
+          if (!col) return;
+          const on = col.querySelector(".LightgardenDateTime__timeBtn--on");
+          if (!on) return;
+          col.scrollTop = Math.max(0, on.offsetTop - (col.clientHeight - on.offsetHeight) / 2);
+        };
+
+        const renderPanel = () => {
+          if (!pop || pop.hidden) return;
+          pop.innerHTML = panelHtml();
+          syncPreview();
+          requestAnimationFrame(() => {
+            centerCol(pop.querySelector('[data-role="dt-hour-col"]'));
+            centerCol(pop.querySelector('[data-role="dt-min-col"]'));
+          });
+        };
+
+        const openPanel = (open) => {
+          if (!pop || !toggle) return;
+          pop.hidden = !open;
+          toggle.classList.toggle("LightgardenDateTime__toggle--on", open);
+          toggle.setAttribute("aria-expanded", open ? "true" : "false");
+          if (open) renderPanel();
+        };
+
+        this._openModal({
+          title: title,
+          modalClass: "LightgardenModal--datetime",
+          bodyHtml: `<div class="LightgardenDateTime" data-role="dt-root">
+              <div class="LightgardenDateTime__summary">
+                <span class="LightgardenDateTime__badge">${lgIcon("iconClock")}</span>
+                <div class="LightgardenDateTime__summaryText">
+                  <div class="LightgardenDateTime__summaryDate" data-role="dt-date">${dateText()} · ${weekText()}</div>
+                  <div class="LightgardenDateTime__summaryTime" data-role="dt-time">${pad(sel.h)}:${pad(sel.mi)}</div>
+                </div>
+              </div>
+              <div class="LightgardenDateTime__pop" data-role="dt-pop" hidden></div>
+            </div>`,
+          footHtml: `<button type="button" class="LightgardenDateTime__toggle LightgardenDateTime__toggle--foot" data-role="dt-toggle" aria-expanded="false">
+              ${lgIcon("iconClock")}<span>修改时间</span>
+            </button>
+            <button type="button" class="LightgardenBtn LightgardenBtn--ghost LightgardenBtn--small" data-role="modal-close">取消</button>
+            <button type="button" class="LightgardenBtn LightgardenBtn--primary LightgardenBtn--small" data-role="modal-ok">${escHtml(o.okText || "保存")}</button>`,
+          stack: true,
+          onMount: (mask) => {
+            root = mask.querySelector('[data-role="dt-root"]');
+            pop = mask.querySelector('[data-role="dt-pop"]');
+            toggle = mask.querySelector('[data-role="dt-toggle"]');
+            syncPreview();
+            if (toggle) toggle.addEventListener("click", () => openPanel(!!pop && pop.hidden));
+            if (!root) return;
+            root.addEventListener("click", (ev) => {
+              const btn = ev.target && ev.target.closest ? ev.target.closest("[data-role]") : null;
+              if (!btn || !root.contains(btn)) return;
+              const role = btn.dataset.role;
+              if (role === "dt-prev") {
+                view.m -= 1;
+                if (view.m < 0) { view.m = 11; view.y -= 1; }
+                renderPanel();
+              } else if (role === "dt-next") {
+                view.m += 1;
+                if (view.m > 11) { view.m = 0; view.y += 1; }
+                renderPanel();
+              } else if (role === "dt-pick") {
+                const y = Number(btn.dataset.y), m = Number(btn.dataset.m), d = Number(btn.dataset.d);
+                if (![y, m, d].every(Number.isFinite)) return;
+                sel = { ...sel, y: y, m: m, d: d };
+                view = { y: y, m: m };
+                renderPanel();
+              } else if (role === "dt-hour" || role === "dt-min") {
+                const v = Number(btn.dataset.v);
+                if (!Number.isFinite(v)) return;
+                if (role === "dt-hour") sel.h = Math.max(0, Math.min(23, v));
+                else sel.mi = Math.max(0, Math.min(59, v));
+                renderPanel();
+              } else if (role === "dt-today") {
+                const n = nowParts();
+                sel = { ...sel, y: n.y, m: n.m, d: n.d };
+                view = { y: n.y, m: n.m };
+                renderPanel();
+              } else if (role === "dt-now") {
+                sel = nowParts();
+                view = { y: sel.y, m: sel.m };
+                renderPanel();
+              }
+            });
+          },
+          onConfirm: () => done(valueText()),
           onClose: () => done(null),
         });
       });
@@ -9676,9 +12354,8 @@
       const item = st.reg && st.reg.items.get(did);
       if (!item) return;
       const cur = String(ymlScalarOf(item.node, "date") || "");
-      const v = await this._ymlPrompt("修改时间", {
-        type: "datetime-local",
-        value: ymlToInputValue(cur),
+      const v = await this._openDateTimePicker("修改时间", {
+        value: cur,
         okText: "保存",
       });
       if (v == null) return;
@@ -9992,21 +12669,19 @@
       box.scrollTop = box.scrollHeight;
     }
 
-    /* 发布 = 写回 yml + 跑部署 */
-    async _ymlPublish() {
-      const st = this._ymlState();
-      if (st.publishing) return;
+    /* 发布 = 先把改动落盘 + 跑部署。碎碎念和日志两个视图共用这一段，
+       prepare() 返回 false 就当成「没写进去」，部署不跑 */
+    async _deployModal(title, prepare) {
       const root = String(this.data.hexoRoot || "").trim();
       const cmd = String(this.data.hexoDeployCmd || "").trim();
-      if (!root) { showMessage(`${NAME}:先去设置里填博客根目录`, "error"); return; }
-      if (!cmd) { showMessage(`${NAME}:没配部署命令，改完自己去跑 deploy.bat 就行`, "error"); return; }
-      if (!hexoNodeEnv()) { showMessage(`${NAME}:请在思源桌面端使用`, "error"); return; }
+      if (!root) { showMessage(`${NAME}:先去设置里填博客根目录`, "error"); return false; }
+      if (!cmd) { showMessage(`${NAME}:没配部署命令，改完自己去跑 deploy.bat 就行`, "error"); return false; }
+      if (!hexoNodeEnv()) { showMessage(`${NAME}:请在思源桌面端使用`, "error"); return false; }
 
-      st.publishing = true;
       /* 日志走弹窗：发布是个要等几十秒的动作，把输出塞在输入框上面
          会把整页顶下去，也容易被误点走 */
       const modal = this._openModal({
-        title: `${NAME} · 发布到 Hexo`,
+        title: title,
         wide: true,
         modalClass: "LightgardenYml__logModal",
         bodyHtml: `<div class="LightgardenYml__logBox">
@@ -10024,32 +12699,816 @@
       this._ymlLog(`在 ${root} 执行：${cmd}`);
       let okDone = false;
       try {
-        /* 图片在「选图」那一步就已经传好了，这里只做兜底：
-           blob: 之类的临时地址一律剔掉，绝不写进数据文件 */
-        this._ymlDropBrokenImages((t, k) => this._ymlLog(t, k));
-        /* 然后把内存里的改动写进 yml —— 这是整页唯一的落盘时机 */
-        if (!this._ymlWriteFile()) {
-          st.publishing = false;
+        if (prepare && prepare() === false) {
           this._ymlLog("没有写进文件，发布中止", "err");
-          return;
-        }
-        this._ymlLog("部署期间别关思源，日志会实时打在这里", "warn");
-        const code = await runHexoDeploy(root, cmd, (line) => this._ymlLog(line));
-        if (code !== 0) this._ymlLog(`部署命令退出码 ${code}，按上面的输出排查`, "err");
-        else {
-          okDone = true;
-          this._ymlLog("部署完成，稍等一两分钟就能在博客上看到", "ok");
-          showMessage(`${NAME}:已发布到博客`);
+        } else {
+          this._ymlLog("部署期间别关思源，日志会实时打在这里", "warn");
+          const code = await runHexoDeploy(root, cmd, (line) => this._ymlLog(line));
+          if (code !== 0) this._ymlLog(`部署命令退出码 ${code}，按上面的输出排查`, "err");
+          else {
+            okDone = true;
+            this._ymlLog("部署完成，稍等一两分钟就能在博客上看到", "ok");
+            showMessage(`${NAME}:已发布到博客`);
+          }
         }
       } catch (e) {
         this._ymlLog(`发布失败：${errText(e)}`, "err");
         showMessage(`${NAME}:发布失败 —— ${errText(e)}`, "error");
       }
-      st.publishing = false;
       if (this._ymlLogStateEl) {
         this._ymlLogStateEl.textContent = okDone ? "发布完成" : "发布未完成";
         this._ymlLogStateEl.className = "LightgardenYml__logState" + (okDone ? " LightgardenYml__logState--ok" : " LightgardenYml__logState--err");
       }
+      return okDone;
+    }
+
+    async _ymlPublish() {
+      const st = this._ymlState();
+      if (st.publishing) return;
+      st.publishing = true;
+      try {
+        await this._deployModal(`${NAME} · 发布到 Hexo`, () => {
+          /* 图片在「选图」那一步就已经传好了，这里只做兜底：
+             blob: 之类的临时地址一律剔掉，绝不写进数据文件 */
+          this._ymlDropBrokenImages((t, k) => this._ymlLog(t, k));
+          /* 然后把内存里的改动写进 yml */
+          return this._ymlWriteFile();
+        });
+      } finally {
+        st.publishing = false;
+      }
+    }
+
+    /* ============================================================
+     * 视图五：时间轴 · 思源文档里的 timeline 标签
+     *
+     * 和碎碎念那页一个套路，但数据是文档里的注释行，没有 YAML 引擎可用，
+     * 所以改哪一行就直接替换哪一行：
+     *   加一条 → 在第一条前面插三行（开标签 / 正文 / 关标签）
+     *   改时间 → 只换开标签那一行
+     *   改正文 → 换两行标签中间的内容
+     *   删一条 → 删掉 [timeLine, endLine] 整段
+     * 每次写完都从内核重读一遍，行号永远是新的，不会出现「删了这条，下一条也跟着没了」。
+     *
+     * 可以挂好几篇文档（博客上有几个时间线页面就加几篇），视图顶部用胶囊切换。
+     * ============================================================ */
+
+    _tlState() {
+      if (!this._tl) {
+        this._tl = { text: "", doc: null, docId: "", error: "", path: "", compose: { text: "" }, publishing: false };
+      }
+      if (!this._tl.compose) this._tl.compose = { text: "" };
+      this._tlDocs();
+      return this._tl;
+    }
+
+    _tlBlockItem(idx) {
+      const st = this._tlState();
+      const block = st.doc && st.doc.blocks && st.doc.blocks[0];
+      return block && block.items ? block.items[idx] || null : null;
+    }
+
+    /* 接管的文档清单（多篇）。active 失效时自动回落到第一篇 */
+    _tlDocs() {
+      if (!this.data.logDocs || typeof this.data.logDocs !== "object") this.data.logDocs = { docs: [], active: "" };
+      const box = this.data.logDocs;
+      if (!Array.isArray(box.docs)) box.docs = [];
+      if (typeof box.active !== "string") box.active = "";
+      if (!box.docs.some((d) => d && d.id === box.active)) {
+        box.active = box.docs[0] ? box.docs[0].id : "";
+      }
+      return box;
+    }
+
+    _tlDocId() {
+      const box = this._tlDocs();
+      return String(box.active || "");
+    }
+
+    _tlCurrentTitle() {
+      const box = this._tlDocs();
+      const hit = box.docs.find((d) => d && d.id === box.active);
+      return hit ? String(hit.title || "") : "";
+    }
+
+    /* 切换当前编辑的那一篇：只换 active，内容靠 _tlLoad 重新读 */
+    _tlSwitchDoc(id) {
+      const next = String(id || "");
+      if (!next || next === this._tlDocId()) return;
+      const box = this._tlDocs();
+      if (!box.docs.some((d) => d && d.id === next)) return;
+      box.active = next;
+      this.saveDataSoon();
+      this._tlPaintBar();
+      this._tlLoad();
+    }
+
+    /* 往清单里加一篇（重复加不做事，但会把它切成当前） */
+    _tlAddDoc(id, title) {
+      const docId = String(id || "");
+      if (!docId) return;
+      const box = this._tlDocs();
+      const hit = box.docs.find((d) => d && d.id === docId);
+      if (hit) {
+        hit.title = String(title || hit.title || "");
+      } else {
+        box.docs.push({ id: docId, title: String(title || ""), tags: [] });
+      }
+      box.active = docId;
+      this.saveDataSoon();
+      this._tlPaintBar();
+      if (this._ui.view === "settings") this._paintSetMain();
+      this._tlLoad().then(() => {
+        if (this._ui.view !== "log") return;
+        const blocks = (this._tl.doc && this._tl.doc.blocks) || [];
+        showMessage(blocks.length
+          ? `${NAME}:已添加《${this._tlCurrentTitle() || "无标题文档"}》`
+          : `${NAME}:这篇文档里还没有 {% timeline %} 标签`, blocks.length ? undefined : "error");
+      });
+    }
+
+    /* 从清单里摘掉一篇（文档本身不动）。摘的是当前这篇就自动切到下一篇 */
+    _tlRemoveDoc(id) {
+      const docId = String(id || "");
+      if (!docId) return;
+      const box = this._tlDocs();
+      const i = box.docs.findIndex((d) => d && d.id === docId);
+      if (i < 0) return;
+      box.docs.splice(i, 1);
+      if (box.active === docId) box.active = box.docs[0] ? box.docs[0].id : "";
+      this.saveDataSoon();
+      if (this._tl) {
+        this._tl.doc = null;
+        this._tl.text = "";
+        this._tl.error = "";
+        this._tl.docId = "";
+      }
+      if (this._tlEl) this._tlPaint();
+      if (this._tlDocId()) this._tlLoad();
+      if (this._ui.view === "settings") this._paintSetMain();
+      showMessage(`${NAME}:已从列表移除（文档本身没动）`);
+    }
+
+    /* 给某篇时间轴绑定清风标签：勾哪些标签，「从清风添加」就只收这些标签的记录 */
+    _tlOpenDocTagPicker(docId) {
+      const box = this._tlDocs();
+      const doc = box.docs.find((d) => d && d.id === docId);
+      if (!doc) return;
+      const read = this._qfRead();
+      if (!read.ok) { showMessage(`${NAME}:${read.reason}`, "error"); return; }
+      const counts = new Map();
+      read.notes.forEach((raw) => {
+        qfNoteView(raw).tags.forEach((t) => counts.set(t, (counts.get(t) || 0) + 1));
+      });
+      const tags = [...counts.keys()].sort((a, b) => (counts.get(b) - counts.get(a)) || a.localeCompare(b));
+      if (!tags.length) { showMessage(`${NAME}:清风里还没有标签`, "error"); return; }
+      const bound = Array.isArray(doc.tags) ? doc.tags : [];
+      const blocked = this._qfBlockTags();
+      const rows = tags.map((t) => `
+        <label class="LightgardenModalList__opt">
+          <input type="checkbox" data-tl-doc-tag="${escHtml(t)}" ${bound.indexOf(t) >= 0 ? "checked" : ""}>
+          <span class="LightgardenModalList__txt">#${escHtml(t)}</span>
+          ${blocked.indexOf(t) >= 0 ? `<span class="LightgardenYml__qfBadge">已屏蔽</span>` : ""}
+          <span class="LightgardenYml__qfCount">${counts.get(t)}</span>
+        </label>`).join("");
+      this._openModal({
+        title: `清风标签 · ${doc.title || "无标题文档"}`,
+        bodyHtml: `<div class="LightgardenYml__qfRule">勾上的标签，这篇时间轴在「从清风添加」时才会出现。可以勾多个；一个都不勾 = 不过滤，显示全部。标签只用来筛选，不会写进正文。<br>带「已屏蔽」的标签在「博客数据」里被屏蔽了，但绑定到这篇时间轴后仍会正常接收。</div>
+          <div class="LightgardenModalList">${rows}</div>`,
+        footHtml: `<button type="button" class="LightgardenBtn LightgardenBtn--ghost LightgardenBtn--small" data-role="modal-close">取消</button>
+          <button type="button" class="LightgardenBtn LightgardenBtn--primary LightgardenBtn--small" data-role="modal-ok">保存</button>`,
+        onConfirm: (mask) => {
+          doc.tags = [...mask.querySelectorAll("input[data-tl-doc-tag]:checked")].map((el) => el.dataset.tlDocTag);
+          this.saveDataSoon();
+          this._paintSetMain();
+        },
+      });
+    }
+
+    /* ---------- 选文档 ---------- */
+
+    /* 添加文档用的多选列表：点一行加一篇，再点一下取消，弹窗不关 ——
+       博客上常有好几个时间线页面，一次连着加完再关更省事 */
+    _tlPickDoc() {
+      this._ui.tlPickSearch = "";
+      this._ui.tlPickResults = [];
+      this._ui.tlPickLoading = false;
+      this._openModal({
+        title: "添加时间轴文档",
+        wide: true,
+        stack: true,
+        bodyHtml: `<div class="LightgardenPickModal">
+            <div class="LightgardenSearch">
+              ${lgIcon("iconSearch", "LightgardenSearch__icon")}
+              <input class="LightgardenInput LightgardenInput--grow" data-role="tl-pick-search"
+                     placeholder="搜索思源文档标题，留空显示最近更新的 40 篇">
+            </div>
+            <div class="LightgardenPickList" data-role="tl-pick-list"></div>
+          </div>`,
+        footHtml: `<span class="LightgardenPickModal__count">点一行直接接管，不用再确认</span>
+          <span class="LightgardenRow__spring"></span>
+          <button type="button" class="LightgardenBtn LightgardenBtn--ghost LightgardenBtn--small" data-role="modal-close">完成</button>`,
+        onMount: (mask) => {
+          const input = mask.querySelector('[data-role="tl-pick-search"]');
+          let timer = null;
+          input.addEventListener("input", () => {
+            this._ui.tlPickSearch = input.value;
+            clearTimeout(timer);
+            timer = setTimeout(() => this._tlSearchDocs(), 300);
+          });
+          mask.addEventListener("click", (e) => {
+            const row = e.target && e.target.closest ? e.target.closest("[data-tl-doc]") : null;
+            if (!row) return;
+            /* 点一下加、再点一下取消，弹窗留着 —— 连着加好几篇不用反复开窗 */
+            const id = row.dataset.tlDoc;
+            if (this._tlDocs().docs.some((d) => d && d.id === id)) {
+              this._tlRemoveDoc(id);
+            } else {
+              this._tlAddDoc(id, row.dataset.tlTitle || "");
+            }
+            this._tlPaintPickList();
+          });
+          this._tlSearchDocs();
+        },
+      });
+    }
+
+    async _tlSearchDocs() {
+      this._ui.tlPickLoading = true;
+      this._tlPaintPickList();
+      try {
+        this._ui.tlPickResults = await listDocs(this._ui.tlPickSearch);
+      } catch (e) {
+        this._ui.tlPickResults = [];
+        showMessage(`${NAME}:搜索文档失败 —— ${errText(e)}`, "error");
+      }
+      this._ui.tlPickLoading = false;
+      this._tlPaintPickList();
+    }
+
+    _tlPaintPickList() {
+      const masks = document.querySelectorAll(".LightgardenModalMask");
+      const mask = masks.length ? masks[masks.length - 1] : null;
+      const box = mask && mask.querySelector('[data-role="tl-pick-list"]');
+      if (!box) return;
+      if (this._ui.tlPickLoading) {
+        box.innerHTML = `<div class="LightgardenEmpty"><span class="LightgardenSpinner"></span><span>搜索中</span></div>`;
+        return;
+      }
+      const rows = this._ui.tlPickResults || [];
+      if (!rows.length) {
+        box.innerHTML = lgEmpty("iconSearch", this._ui.tlPickSearch ? "没有匹配的文档" : "还没有任何文档");
+        return;
+      }
+      const box2 = this._tlDocs();
+      const added = new Set(box2.docs.map((d) => d && d.id));
+      box.innerHTML = rows.map((r) => {
+        const on = added.has(r.id);
+        return `<div class="LightgardenPickRow${on ? " LightgardenPickRow--on" : ""}"
+             data-tl-doc="${escHtml(r.id)}" data-tl-title="${escHtml(r.content || "")}">
+          <span class="LightgardenPickRow__box">${lgIcon(on ? "iconCheck" : "iconAdd")}</span>
+          <span class="LightgardenPickRow__title">${escHtml(r.content || "无标题文档")}</span>
+          <span class="LightgardenPickRow__meta">${on ? "已添加" : escHtml(fmtIso(r.updated))}</span>
+        </div>`;
+      }).join("");
+    }
+
+    /* ---------- 骨架 ---------- */
+
+    _renderTlView(main) {
+      this._clearModals();
+      this._ymlCloseMenu();
+      this._tlState();
+      main.innerHTML = `
+        <div class="LightgardenView LightgardenTl">
+          <div data-role="tl-bar"></div>
+          <div data-role="tl-compose"></div>
+          <div class="LightgardenViewSearch" data-role="tl-search"></div>
+          <div class="LightgardenYml__form" data-role="tl-body"></div>
+        </div>`;
+
+      this._tlEl = main;
+      if (!main.dataset.tlWired) {
+        main.dataset.tlWired = "1";
+        main.addEventListener("input", (ev) => this._tlOnEdit(ev));
+        main.addEventListener("keydown", (ev) => this._tlOnKey(ev));
+        main.addEventListener("click", (ev) => this._tlOnAction(ev));
+      }
+
+      const docId = this._tlDocId();
+      if (!docId) { this._tlPaint(); return; }
+      /* 每次切进来都从思源重读一遍：他会在思源里直接改这篇文档，
+         用了缓存的话看到的还是插件内存里的旧内容 */
+      this._tlLoad();
+    }
+
+    _tlPaint() {
+      if (!this._tlEl) return;
+      const top = this._tlEl.scrollTop;
+      this._tlPaintBar();
+      this._tlPaintCompose();
+      this._tlPaintSearch();
+      this._tlPaintList();
+      this._tlEl.scrollTop = top;
+    }
+
+    /* 搜索条：读完文档、确实有 timeline 块时才显示；已画好就只同步值 */
+    _tlPaintSearch() {
+      if (!this._tlEl) return;
+      const box = this._tlEl.querySelector('[data-role="tl-search"]');
+      if (!box) return;
+      const st = this._tlState();
+      const show = !!(this._tlDocId() && st.doc && st.doc.blocks && st.doc.blocks.length);
+      if (!show) { if (box.innerHTML) box.innerHTML = ""; return; }
+      const cur = String(this._ui.tlSearch || "");
+      const inp = box.querySelector('input[data-role="tl-search"]');
+      if (inp) {
+        if (inp.value !== cur) inp.value = cur;
+        return;
+      }
+      box.innerHTML = lgSearchBar("tl", cur, "搜索时间轴：日期 / 内容");
+    }
+
+    /* 顶栏：一篇一个胶囊，点哪个改哪个；右端「+」是添加文档。
+       只有一篇时不藏起来 —— 让人一眼知道现在编辑的是哪篇 */
+    _tlPaintBar() {
+      if (!this._tlEl) return;
+      const box = this._tlEl.querySelector('[data-role="tl-bar"]');
+      if (!box) return;
+      const list = this._tlDocs();
+      if (!list.docs.length) { box.innerHTML = ""; return; }
+      const active = list.active;
+      box.innerHTML = `<div class="LightgardenTl__bar">
+          ${list.docs.map((d) => `
+            <button type="button" class="LightgardenTl__tab${d.id === active ? " LightgardenTl__tab--on" : ""}"
+                    data-role="tl-tab" data-id="${escHtml(d.id)}"
+                    title="${escHtml(d.title || "无标题文档")}">${escHtml(d.title || "无标题文档")}</button>`).join("")}
+          <button type="button" class="LightgardenTl__tabAdd" data-role="tl-tab-add" title="添加时间轴文档">${lgIcon("iconAdd")}</button>
+        </div>`;
+    }
+
+    _tlPaintCompose(focus) {
+      if (!this._tlEl) return;
+      const box = this._tlEl.querySelector('[data-role="tl-compose"]');
+      if (!box) return;
+      const st = this._tlState();
+      const ready = !!(st.doc && st.doc.blocks && st.doc.blocks.length);
+      if (!this._tlDocId() || !ready) { box.innerHTML = ""; return; }
+      box.innerHTML = tlComposerHtml(st.compose);
+      if (focus) {
+        const ta = box.querySelector('[data-role="tl-compose-text"]');
+        if (ta && typeof ta.focus === "function") ta.focus();
+      }
+    }
+
+    _tlPaintList() {
+      if (!this._tlEl) return;
+      const box = this._tlEl.querySelector('[data-role="tl-body"]');
+      if (!box) return;
+      const st = this._tlState();
+
+      if (!this._tlDocId()) {
+        box.innerHTML = `<div class="LightgardenYml__card LightgardenYml__empty">
+            ${lgIcon("iconClock", "LightgardenEmpty__icon")}
+            <div class="LightgardenYml__emptyTitle">还没添加时间轴文档</div>
+            <div class="LightgardenYml__hint">去 <b>设置 → 时间轴设置</b> 添加一篇带 timeline 的思源文档（也可以点上面那个「+」），之后这一页就能直接加更新记录。</div>
+          </div>`;
+        return;
+      }
+      if (st.error) { box.innerHTML = `<div class="LightgardenYml__card LightgardenYml__err">${escHtml(st.error)}</div>`; return; }
+      if (!st.doc) { box.innerHTML = `<div class="LightgardenYml__hint">正在读取…</div>`; return; }
+      if (!st.doc.blocks.length) {
+        box.innerHTML = `<div class="LightgardenYml__card">
+            <div class="LightgardenYml__err">这篇文档里没有 <code>{% timeline %}</code> 标签，当时间轴页用不了。在文档里写成下面这样就认了：</div>
+            ${tlSnippetHtml()}
+          </div>`;
+        return;
+      }
+      const block = st.doc.blocks[0];
+      const more = st.doc.blocks.length > 1
+        ? `<div class="LightgardenYml__hint">这篇文档里有 ${st.doc.blocks.length} 个 timeline 块，这一页只接管第一个（${escHtml(block.title || "没写名字")}）。</div>`
+        : "";
+      box.innerHTML = tlListHtml(st.doc, this._tlCurrentTitle(), this._ui.tlSearch) + more;
+    }
+
+    /* ---------- 读写 ---------- */
+
+    /* 读 = 走内核导出成 Markdown（和发布用的是同一个接口），
+       这样拿到的就是文档的真实文本，不需要碰 .sy */
+    async _tlLoad() {
+      const st = this._tlState();
+      const id = this._tlDocId();
+      st.error = "";
+      if (!id) {
+        st.doc = null;
+        st.text = "";
+        st.docId = "";
+        this._tlPaint();
+        return;
+      }
+      try {
+        const res = await exportDocMarkdown(id);
+        /* 等结果的时候用户又换了一篇 —— 这份结果已经过期，直接丢掉 */
+        if (this._tlDocId() !== id) return;
+        st.text = String(res.content || "");
+        st.doc = tlParse(st.text);
+        st.path = res.hPath || "";
+        st.docId = id;
+      } catch (e) {
+        if (this._tlDocId() !== id) return;
+        st.text = "";
+        st.doc = null;
+        st.docId = id;
+        st.error = `读不到这篇文档：${errText(e)}`;
+      }
+      this._tlPaint();
+    }
+
+    /* 写 = 把改好的整篇 Markdown 贴回文档（updateBlock）。
+       mutator 拿到的是「按行拆好的数组」，返回改完的数组。
+       整篇回写是有意的：日志页就是一篇纯文本的更新记录，
+       没有图片 / 双链 / 数据库视图，重解析一次不会丢东西；
+       换成按块改反而要处理「一个块跨好几行」的对应关系，更容易出错。 */
+    async _tlPatch(mutator) {
+      const st = this._tlState();
+      const id = this._tlDocId();
+      if (!id) { showMessage(`${NAME}:先去「设置 → 时间轴设置」添加一篇文档`, "error"); return false; }
+      let next;
+      try {
+        next = mutator(String(st.text || "").replace(/^\uFEFF/, "").split(/\r?\n/));
+      } catch (e) {
+        showMessage(`${NAME}:改不动这篇文档 —— ${errText(e)}`, "error");
+        return false;
+      }
+      if (!Array.isArray(next)) return false;
+      const out = next.join("\n");
+      if (out === String(st.text || "").replace(/\r\n?/g, "\n")) { this._tlPaint(); return true; }
+      try {
+        await kernelJson("/api/block/updateBlock", { id: id, dataType: "markdown", data: out });
+      } catch (e) {
+        showMessage(`${NAME}:写回文档失败 —— ${errText(e)}`, "error");
+        return false;
+      }
+      /* 写完再从内核读一遍：以文档里的真实内容为准，行号不会和界面上的错位 */
+      await this._tlLoad();
+      return true;
+    }
+
+    /* ---------- 增删改 ---------- */
+
+    async _tlAdd() {
+      const st = this._tlState();
+      const text = String(st.compose.text || "").trim();
+      if (!text) { showMessage(`${NAME}:先写点什么`, "error"); return; }
+      const block = st.doc && st.doc.blocks && st.doc.blocks[0];
+      if (!block) { showMessage(`${NAME}:这篇文档里没有 timeline 标签`, "error"); return; }
+      /* 时间只在添加这一刻取一次，想改就点卡片右上角 → 修改时间 */
+      const when = fmtYmdHms(new Date()).slice(0, 16);
+      const anchor = block.items.length ? block.items[0].timeLine : block.openLine + 1;
+      const body = text.split(/\r?\n/);
+      const ok = await this._tlPatch((lines) => {
+        const ins = [];
+        /* 照文档里现成的排法：条目上下各留一个空行，但别在已有空行的地方再加一个 */
+        if (anchor > 0 && String(lines[anchor - 1] || "").trim() !== "") ins.push("");
+        ins.push(`<!-- timeline ${when} -->`);
+        body.forEach((l) => ins.push(l));
+        ins.push("<!-- endtimeline -->");
+        if (anchor < lines.length && String(lines[anchor] || "").trim() !== "") ins.push("");
+        lines.splice(anchor, 0, ...ins);
+        return lines;
+      });
+      if (!ok) return;
+      st.compose.text = "";
+      this._tlPaintCompose(true);
+      /* 新条目在最上面，把视口带回顶部 —— 不然加完还在下面看着旧记录，以为没加上 */
+      if (this._tlEl) this._tlEl.scrollTop = 0;
+      showMessage(`${NAME}:已添加 · ${when}`);
+    }
+
+    /* 从清风视图按标签添加时间轴记录。
+       先挑标签（也可以「全部」），再勾选具体条目 —— 不是一键全搬。
+       清风的 #标签 只用来筛选，不会写进时间轴正文。 */
+    _tlOpenQfPicker() {
+      const st = this._tlState();
+      const block = st.doc && st.doc.blocks && st.doc.blocks[0];
+      if (!block) { showMessage(`${NAME}:先去「设置 → 时间轴设置」添加一篇带 timeline 的文档`, "error"); return; }
+      const read = this._qfRead();
+      if (!read.ok) { showMessage(`${NAME}:${read.reason}`, "error"); return; }
+
+      const blocked = this._qfBlockTags();
+      const since = this._qfSince();
+      /* 当前这篇时间轴绑定了哪些清风标签（设置 → 时间轴设置里配） */
+      const docsBox = this._tlDocs();
+      const docCfg = docsBox.docs.find((d) => d && d.id === docsBox.active) || null;
+      const bound = (docCfg && Array.isArray(docCfg.tags) ? docCfg.tags : []).filter(Boolean);
+      const exists = new Set();
+      (block.items || []).forEach((it) => exists.add(qfNoteKey(it.time, tlQfPlain(it.content))));
+
+      const rows = [];
+      const counts = new Map();
+      read.notes.forEach((raw) => {
+        const n = qfNoteView(raw);
+        if (!n.time || (!n.content && !n.images.length)) return;
+        if (since && n.time.slice(0, 10) < since) return;
+        /* 绑定了标签就以绑定为准：屏蔽标签是给「博客数据」用的，
+           时间轴这边明确绑了某个标签，说明这篇就是要收它，不能再被屏蔽挡掉 */
+        if (!bound.length && blocked.length && n.tags.some((t) => blocked.indexOf(t) >= 0)) return;
+        if (bound.length && !n.tags.some((t) => bound.indexOf(t) >= 0)) return;
+        n.tags.forEach((t) => counts.set(t, (counts.get(t) || 0) + 1));
+        rows.push({ note: n, done: exists.has(qfNoteKey(n.time, n.content)) });
+      });
+      rows.sort((a, b) => String(b.note.time).localeCompare(String(a.note.time)));
+      if (!rows.length) {
+        showMessage(`${NAME}:${bound.length
+          ? `没有 #${bound.join(" #")} 标签的清风记录${since ? `（也可能都被「${since} 之后」这个起始日期过滤了）` : ""}`
+          : "没有可添加的清风记录"}`, "error");
+        return;
+      }
+
+      const tags = [...counts.keys()].sort((a, b) => (counts.get(b) - counts.get(a)) || a.localeCompare(b));
+      const selected = new Set();
+      let activeTag = "";
+
+      const tagHtml = () => {
+        const chip = (val, label, on) => `<button type="button" class="LightgardenTlQf__tag${on ? " is-on" : ""}" data-tag="${escHtml(val)}">${label}</button>`;
+        return chip("", `全部 ${rows.filter((r) => !r.done).length}`, activeTag === "")
+          + tags.map((t) => chip(t, `#${escHtml(t)} ${counts.get(t)}`, activeTag === t)).join("");
+      };
+      const rowHtml = () => {
+        const show = rows.map((r, i) => ({ r: r, i: i }))
+          .filter((x) => !activeTag || x.r.note.tags.indexOf(activeTag) >= 0);
+        if (!show.length) return `<div class="LightgardenYml__qfEmpty">这个标签下没有记录</div>`;
+        return show.map((x) => {
+          const n = x.r.note;
+          const img = n.images.length ? `<span class="LightgardenYml__qfBadge">${lgIcon("iconImage")}${n.images.length}</span>` : "";
+          const arch = n.archived ? `<span class="LightgardenYml__qfBadge">已归档</span>` : "";
+          const doneBadge = x.r.done ? `<span class="LightgardenYml__qfBadge LightgardenYml__qfBadge--on">已在时间轴</span>` : "";
+          return `<label class="LightgardenYml__qfRow${x.r.done ? " LightgardenYml__qfRow--done" : ""}">
+              <input type="checkbox" data-tlq-idx="${x.i}" ${x.r.done ? "disabled" : ""} ${selected.has(n.id) ? "checked" : ""}>
+              <span class="LightgardenYml__qfBody">
+                <span class="LightgardenYml__qfTop">${escHtml(n.time)}${arch}${doneBadge}</span>
+                ${n.content ? `<span class="LightgardenYml__qfText">${escHtml(n.content)}</span>` : ""}
+                ${img ? `<span class="LightgardenYml__qfMeta">${img}</span>` : ""}
+              </span>
+            </label>`;
+        }).join("");
+      };
+
+      this._openModal({
+        title: `从清风添加 · ${(docCfg && docCfg.title) || "时间轴"}`,
+        wide: true,
+        bodyHtml: `<div class="LightgardenTlQf">
+            ${bound.length
+              ? `<div class="LightgardenTlQf__bound">
+                  ${bound.map((t) => `<span class="LightgardenTlQf__tag is-on">#${escHtml(t)}</span>`).join("")}
+                  <span class="LightgardenTlQf__boundHint">这篇时间轴只收这些标签的内容（在「设置 → 时间轴设置」里改）</span>
+                </div>`
+              : `<div class="LightgardenTlQf__tags" data-role="tlq-tags">${tagHtml()}</div>`}
+            <div class="LightgardenYml__qfHead">
+              <span class="LightgardenYml__qfHint" data-role="tlq-hint"></span>
+              <span class="LightgardenYml__qfTools">
+                <button type="button" class="LightgardenYml__qfTool" data-role="tlq-all">全选</button>
+                <button type="button" class="LightgardenYml__qfTool" data-role="tlq-none">清空</button>
+              </span>
+            </div>
+            <div class="LightgardenYml__qfRule">${bound.length ? "" : "先选标签，再勾要添加的条目。"}清风的 #标签 只用来筛选，不会写进时间轴正文。${since ? `只显示 ${escHtml(since)} 之后的记录。` : ""}</div>
+            <div class="LightgardenYml__qfList" data-role="tlq-list">${rowHtml()}</div>
+          </div>`,
+        footHtml: `<button type="button" class="LightgardenBtn LightgardenBtn--ghost LightgardenBtn--small" data-role="modal-close">取消</button>
+          <button type="button" class="LightgardenBtn LightgardenBtn--primary LightgardenBtn--small" data-role="tlq-ok" disabled>添加所选</button>`,
+        onMount: (mask, close) => {
+          const tagsBox = mask.querySelector('[data-role="tlq-tags"]');
+          const list = mask.querySelector('[data-role="tlq-list"]');
+          const hint = mask.querySelector('[data-role="tlq-hint"]');
+          const ok = mask.querySelector('[data-role="tlq-ok"]');
+          const sync = () => {
+            const n = rows.filter((r) => !r.done && selected.has(r.note.id)).length;
+            ok.textContent = n ? `添加所选（${n}）` : "添加所选";
+            ok.disabled = !n;
+            const visible = rows.filter((r) => !r.done && (!activeTag || r.note.tags.indexOf(activeTag) >= 0)).length;
+            const prefix = bound.length
+              ? `${bound.map((t) => `#${t}`).join(" ")} · `
+              : (activeTag ? `#${activeTag} · ` : "");
+            hint.textContent = `${prefix}可选 ${visible} 条 · 已选 ${n} 条`;
+          };
+          const repaint = () => {
+            if (tagsBox) tagsBox.innerHTML = tagHtml();
+            list.innerHTML = rowHtml();
+            sync();
+          };
+          if (tagsBox) tagsBox.addEventListener("click", (e) => {
+            const btn = e.target && e.target.closest ? e.target.closest("[data-tag]") : null;
+            if (!btn) return;
+            activeTag = btn.dataset.tag || "";
+            repaint();
+          });
+          list.addEventListener("change", (e) => {
+            const cb = e.target && e.target.closest ? e.target.closest("input[data-tlq-idx]") : null;
+            if (!cb) return;
+            const row = rows[Number(cb.dataset.tlqIdx)];
+            if (!row) return;
+            if (cb.checked) selected.add(row.note.id);
+            else selected.delete(row.note.id);
+            sync();
+          });
+          const all = mask.querySelector('[data-role="tlq-all"]');
+          if (all) all.addEventListener("click", () => {
+            rows.forEach((r) => {
+              if (!r.done && (!activeTag || r.note.tags.indexOf(activeTag) >= 0)) selected.add(r.note.id);
+            });
+            repaint();
+          });
+          const none = mask.querySelector('[data-role="tlq-none"]');
+          if (none) none.addEventListener("click", () => {
+            selected.clear();
+            repaint();
+          });
+          if (ok) ok.addEventListener("click", async () => {
+            const picked = rows.filter((r) => !r.done && selected.has(r.note.id));
+            if (!picked.length) return;
+            ok.disabled = true;
+            ok.textContent = "处理中…";
+            try {
+              await this._tlApplyQf(picked);
+            } finally {
+              close();
+            }
+          });
+          sync();
+        },
+      });
+    }
+
+    /* 勾选的清风记录 → 时间轴条目（一次写回，行号不会错位） */
+    async _tlApplyQf(picked) {
+      const st = this._tlState();
+      const block = st.doc && st.doc.blocks && st.doc.blocks[0];
+      if (!block) { showMessage(`${NAME}:这篇文档里没有 timeline 标签`, "error"); return 0; }
+      const withImages = this.data.qfWithImages !== false;
+      let missing = 0;
+      let firstReason = "";
+      const blocks = [];
+      for (const r of picked) {
+        const n = r.note;
+        const imgs = [];
+        for (const p of (n.images || [])) {
+          const res = await this._qfImageUrl(p);
+          if (res && res.url) imgs.push(res.url);
+          else if (withImages && res && res.fail) {
+            missing++;
+            if (!firstReason && res.reason) firstReason = res.reason;
+          }
+        }
+        const lines = [`<!-- timeline ${n.time} -->`];
+        String(n.content || "").split(/\r?\n/).forEach((l) => lines.push(l));
+        imgs.forEach((u) => lines.push(`![](${u})`));
+        lines.push("<!-- endtimeline -->");
+        blocks.push(lines);
+      }
+      const anchor = block.items.length ? block.items[0].timeLine : block.openLine + 1;
+      /* 新加的在最上面：把搜索清掉，免得刚同步的条目被过滤掉看不见 */
+      this._ui.tlSearch = "";
+      const ok = await this._tlPatch((lines) => {
+        const ins = [];
+        blocks.forEach((b, i) => {
+          if (i || (anchor > 0 && String(lines[anchor - 1] || "").trim() !== "")) ins.push("");
+          b.forEach((l) => ins.push(l));
+        });
+        if (anchor < lines.length && String(lines[anchor] || "").trim() !== "") ins.push("");
+        lines.splice(anchor, 0, ...ins);
+        return lines;
+      });
+      const extra = missing ? `，${missing} 张图片没处理好已跳过${firstReason ? `（${firstReason}）` : ""}` : "";
+      if (!ok) return 0;
+      if (this._tlEl) this._tlEl.scrollTop = 0;
+      showMessage(`${NAME}:已从清风添加 ${picked.length} 条到时间轴${extra}`);
+      return picked.length;
+    }
+
+    async _tlEditContent(idx) {      const it = this._tlBlockItem(idx);
+      if (!it) return;
+      if (it.openEnded) { showMessage(`${NAME}:这条没写 endtimeline，先在文档里补上再改`, "error"); return; }
+      const v = await this._ymlPrompt("修改内容", {
+        multiline: true, rows: 9, value: it.content, okText: "保存",
+        placeholder: "写点什么…", label: "正文",
+        hint: "支持换行 · 内容会原样写回时间轴",
+      });
+      if (v == null) return;
+      const text = String(v).replace(/\s+$/, "");
+      if (!text.trim()) { showMessage(`${NAME}:内容不能为空`, "error"); return; }
+      const body = text.split(/\r?\n/);
+      const ok = await this._tlPatch((lines) => {
+        lines.splice(it.timeLine + 1, it.endLine - it.timeLine - 1, ...body);
+        return lines;
+      });
+      if (ok) showMessage(`${NAME}:已保存`);
+    }
+
+    async _tlEditTime(idx) {
+      const it = this._tlBlockItem(idx);
+      if (!it) return;
+      const v = await this._openDateTimePicker("修改时间", {
+        value: it.time,
+        okText: "保存",
+      });
+      if (v == null) return;
+      const val = String(v).replace("T", " ").slice(0, 16);
+      if (!val) return;
+      const ok = await this._tlPatch((lines) => {
+        lines[it.timeLine] = `<!-- timeline ${val} -->`;
+        return lines;
+      });
+      if (ok) showMessage(`${NAME}:时间已改成 ${val}`);
+    }
+
+    _tlDel(idx) {
+      const it = this._tlBlockItem(idx);
+      if (!it) return;
+      const label = tlTimeParts(it.time).date || "这条";
+      confirm(`删除 ${label} 的记录？`, "会直接从这篇文档里删掉这几行，删了就找不回来了。", () => {
+        this._tlPatch((lines) => {
+          /* 连着后面那个空行一起删，不然条目之间会越删越空 */
+          let end = it.endLine;
+          if (String(lines[end + 1] || "").trim() === "") end += 1;
+          lines.splice(it.timeLine, end - it.timeLine + 1);
+          return lines;
+        }).then((ok) => { if (ok) showMessage(`${NAME}:已删除`); });
+      });
+    }
+
+    _tlMenu(idx, anchor) {
+      const it = this._tlBlockItem(idx);
+      if (!it) return;
+      this._popMenu([
+        { icon: "iconClock", label: "修改时间", act: () => this._tlEditTime(idx) },
+        { icon: "iconEdit", label: "修改内容", act: () => this._tlEditContent(idx) },
+        { sep: true },
+        { icon: "iconTrashcan", label: "删除这条", danger: true, act: () => this._tlDel(idx) },
+      ], anchor);
+    }
+
+    /* ---------- 交互 ---------- */
+
+    _tlOnEdit(ev) {
+      const t = ev.target;
+      if (!t || !t.dataset) return;
+      if (t.dataset.role === "tl-compose-text") this._tlState().compose.text = t.value;
+      /* 搜索框：只重画列表，输入框本身不动 */
+      if (t.dataset.role === "tl-search") {
+        this._ui.tlSearch = t.value;
+        this._tlPaintList();
+      }
+    }
+
+    _tlOnKey(ev) {
+      const t = ev.target;
+      if (!t || !t.dataset) return;
+      if ((ev.key === "Enter" || ev.key === "NumpadEnter") && (ev.ctrlKey || ev.metaKey)) {
+        ev.preventDefault();
+        this._tlAdd();
+      }
+    }
+
+    _tlOnAction(ev) {
+      const btn = ev.target && ev.target.closest ? ev.target.closest("[data-role]") : null;
+      if (!btn || !this._tlEl || !this._tlEl.contains(btn)) return;
+      const role = btn.dataset.role;
+      if (role === "tl-search-clear") {
+        this._ui.tlSearch = "";
+        const inp = this._tlEl.querySelector('input[data-role="tl-search"]');
+        if (inp) {
+          inp.value = "";
+          if (typeof inp.focus === "function") inp.focus();
+        }
+        this._tlPaintList();
+        return;
+      }
+      if (role === "tl-add") this._tlAdd();
+      else if (role === "tl-qf") this._tlOpenQfPicker();
+      else if (role === "tl-publish") this._tlPublish();
+      else if (role === "tl-reload") this._tlReload();
+      else if (role === "tl-menu") this._tlMenu(Number(btn.dataset.idx), btn);
+      else if (role === "tl-tab") this._tlSwitchDoc(btn.dataset.id);
+      else if (role === "tl-tab-add") this._tlPickDoc();
+      else if (role === "tl-copy-snippet") {
+        copyText(TL_SAMPLE).then((ok) => {
+          showMessage(ok ? `${NAME}:示例已复制，粘到文档里改改就行` : `${NAME}:复制失败，手动选一下吧`, ok ? undefined : "error");
+        });
+      }
+    }
+
+    async _tlReload() {
+      if (!this._tlDocId()) return;
+      await this._tlLoad();
+      showMessage(`${NAME}:已从思源重新读了一遍`);
+    }
+
+    /* 发布走的是和 Hexo 工作台同一个弹窗（标题 / 保存位置 / 笔记属性 / 部署命令都在里面），
+       只是文档固定成日志页接管的那篇 —— 他要求「和 Hexo 里发布的效果一致」 */
+    async _tlPublish() {
+      const id = this._tlDocId();
+      if (!id) { showMessage(`${NAME}:先去「设置 → 时间轴设置」添加一篇文档`, "error"); return; }
+      await this._openPublishForDoc(id);
     }
 
   };

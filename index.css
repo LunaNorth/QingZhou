@@ -437,8 +437,23 @@
   line-height: 1.7;
 }
 
+.LightgardenField__hint--inherit {
+  margin-bottom: 2px;
+  color: var(--b3-theme-primary);
+  opacity: 0.9;
+  font-weight: 500;
+}
+
 .LightgardenField__hint--gap {
   margin-bottom: 12px;
+}
+
+/* 题图那一行接受拖拽:图悬在上面时输入框亮一下,告诉用户「松手就传这张」。
+   和输入框 focus 的态度一致(主色描边 + 一圈淡主色光晕),不另造一套高亮 */
+.LightgardenField--drop .LightgardenInput {
+  border-color: var(--b3-theme-primary);
+  background: var(--b3-theme-background);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--b3-theme-primary) 15%, transparent);
 }
 
 .LightgardenInput,
@@ -625,6 +640,15 @@
   height: 26px;
   padding: 0 11px;
   font-size: calc(var(--b3-font-size) - 1px);
+}
+
+/* 跟输入框同一行的小按钮(题图的「上传本地图片」):
+   高度不写死,靠 align-self: stretch 跟输入框对齐 ——
+   改输入框的 padding / 行高时不用回来同步这个数值 */
+.LightgardenBtn--field {
+  align-self: stretch;
+  height: auto;
+  flex: none;
 }
 
 /* ============================================================
@@ -1972,9 +1996,14 @@
 .LightgardenPicker {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  border: 1px solid var(--b3-border-color);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--Lightgarden-inset-bg);
 }
 
+/* 一行一项:左名称、右值、最右一枚小按钮。行与行之间只用一条极淡的分隔线,
+   三个"描边盒子"叠在一起太吵,也容易让人以为那是三个输入框 */
 .LightgardenPicker__item {
   display: flex;
   align-items: center;
@@ -1982,52 +2011,42 @@
   width: 100%;
   box-sizing: border-box;
   padding: 8px 12px;
-  border: 1px solid var(--b3-border-color);
-  border-radius: 10px;
-  background: var(--Lightgarden-inset-bg);
+  border: 0;
+  border-top: 1px solid color-mix(in srgb, var(--b3-border-color) 55%, transparent);
+  background: transparent;
   color: var(--b3-theme-on-background);
   font-family: inherit;
   text-align: left;
   cursor: pointer;
-  transition: border-color 0.15s ease, background-color 0.15s ease;
+  transition: background-color 0.15s ease;
+}
+
+.LightgardenPicker__item:first-child {
+  border-top: 0;
 }
 
 .LightgardenPicker__item:hover {
-  border-color: color-mix(in srgb, var(--b3-theme-primary) 45%, var(--b3-border-color));
   background: var(--b3-list-hover);
 }
 
+/* 图标不再放进色块里:一块彩色底就把"这是设置项"变成了"这是按钮" */
 .LightgardenPicker__icon {
-  width: 28px;
-  height: 28px;
   flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 8px;
-  background: var(--Lightgarden-tint);
-  color: var(--b3-theme-primary);
-}
-
-.LightgardenPicker__icon .LightgardenIcon {
-  width: 15px;
-  height: 15px;
-}
-
-.LightgardenPicker__body {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  flex: 1 1 auto;
-  min-width: 0;
+  color: var(--b3-theme-on-surface);
+  opacity: 0.75;
 }
 
 .LightgardenPicker__name {
+  flex: none;
   font-size: calc(var(--b3-font-size) - 1px);
   font-weight: 500;
+  white-space: nowrap;
 }
 
 .LightgardenPicker__value {
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: right;
   font-size: calc(var(--b3-font-size) - 2px);
   color: var(--b3-theme-on-surface);
   opacity: 0.75;
@@ -2036,13 +2055,33 @@
   white-space: nowrap;
 }
 
-.LightgardenPicker__caret {
-  width: 14px;
-  height: 14px;
-  flex: none;
-  color: var(--b3-theme-on-surface);
-  opacity: 0.4;
+/* 已经有值(尤其从已发布的博文回填回来)时亮一点:
+   淡灰的「未选择」和淡灰的分类名站在一起,分不出到底选没选 */
+.LightgardenPicker__value--on {
+  color: var(--b3-theme-on-background);
+  opacity: 0.9;
 }
+
+/* 最右那枚「选择 / 修改」:小胶囊,和表格行尾那些行内按钮同一套尺寸;
+   它只是个提示(点击也会冒泡到整行),鼠标移到行上时跟着主色亮起来 */
+.LightgardenPicker__act {
+  flex: none;
+  padding: 2px 9px;
+  border: 1px solid var(--b3-border-color);
+  border-radius: 6px;
+  font-size: calc(var(--b3-font-size) - 2px);
+  line-height: 1.5;
+  color: var(--b3-theme-on-surface);
+  background: transparent;
+  pointer-events: none;
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+
+.LightgardenPicker__item:hover .LightgardenPicker__act {
+  border-color: color-mix(in srgb, var(--b3-theme-primary) 45%, var(--b3-border-color));
+  color: var(--b3-theme-primary);
+}
+
 
 /* ============================================================
  * 「添加文档到发布清单」弹窗:搜索 + 多选列表
@@ -2326,6 +2365,418 @@
 .LightgardenModal__close .LightgardenIcon {
   width: 15px;
   height: 15px;
+}
+
+/* ============================================================
+ * 修改时间：明确的按钮 + 自绘日期时间日历
+ * ============================================================ */
+
+.LightgardenModal--datetime {
+  width: min(540px, 100%);
+  max-height: min(88vh, 760px);
+}
+
+.LightgardenDateTime {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.LightgardenDateTime__summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--b3-theme-primary) 18%, var(--b3-border-color));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--b3-theme-primary) 7%, var(--b3-theme-background));
+}
+
+.LightgardenDateTime__badge {
+  width: 38px;
+  height: 38px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--b3-theme-primary) 13%, transparent);
+  color: var(--b3-theme-primary);
+}
+
+.LightgardenDateTime__badge .LightgardenIcon {
+  width: 18px;
+  height: 18px;
+}
+
+.LightgardenDateTime__summaryText {
+  flex: 1;
+  min-width: 0;
+}
+
+.LightgardenDateTime__summaryDate {
+  overflow: hidden;
+  color: var(--b3-theme-on-surface);
+  font-size: calc(var(--b3-font-size) - 2px);
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.LightgardenDateTime__summaryTime {
+  margin-top: 2px;
+  color: var(--b3-theme-on-background);
+  font-size: 24px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.4px;
+  line-height: 1.15;
+}
+
+.LightgardenDateTime__toggle {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid color-mix(in srgb, var(--b3-theme-primary) 30%, var(--b3-border-color));
+  border-radius: 8px;
+  background: var(--b3-theme-background);
+  color: var(--b3-theme-primary);
+  font-family: inherit;
+  font-size: calc(var(--b3-font-size) - 1px);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.LightgardenDateTime__toggle:hover,
+.LightgardenDateTime__toggle--on {
+  border-color: color-mix(in srgb, var(--b3-theme-primary) 48%, var(--b3-border-color));
+  background: color-mix(in srgb, var(--b3-theme-primary) 10%, var(--b3-theme-background));
+}
+
+.LightgardenDateTime__toggle .LightgardenIcon {
+  width: 14px;
+  height: 14px;
+}
+
+.LightgardenDateTime__toggle--foot {
+  height: 26px;
+  margin-right: auto;
+  padding: 0 10px;
+  border-radius: 6px;
+  font-size: calc(var(--b3-font-size) - 1px);
+}
+
+.LightgardenDateTime__toggle--foot .LightgardenIcon {
+  width: 13px;
+  height: 13px;
+}
+
+.LightgardenDateTime__pop[hidden] {
+  display: none;
+}
+
+.LightgardenDateTime__pop {
+  animation: LightgardenDateTimeIn 0.16s ease-out;
+}
+
+.LightgardenDateTime__panel {
+  display: flex;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid color-mix(in srgb, var(--b3-border-color) 72%, transparent);
+  border-radius: 14px;
+  background: var(--b3-theme-surface, var(--b3-theme-background));
+  box-shadow: 0 8px 24px color-mix(in srgb, #000 10%, transparent);
+}
+
+.LightgardenDateTime__cal {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.LightgardenDateTime__calHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.LightgardenDateTime__month {
+  flex: 1;
+  min-width: 0;
+  text-align: center;
+}
+
+.LightgardenDateTime__month strong {
+  display: block;
+  font-size: calc(var(--b3-font-size) + 1px);
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.LightgardenDateTime__month span {
+  display: block;
+  margin-top: 1px;
+  color: var(--b3-theme-on-surface);
+  font-size: calc(var(--b3-font-size) - 3px);
+  opacity: 0.55;
+  line-height: 1.2;
+}
+
+.LightgardenDateTime__nav {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--b3-theme-on-surface);
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.LightgardenDateTime__nav:hover {
+  background: var(--b3-list-hover);
+  color: var(--b3-theme-on-background);
+}
+
+.LightgardenDateTime__nav .LightgardenIcon {
+  width: 14px;
+  height: 14px;
+}
+
+.LightgardenDateTime__week {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 2px;
+  margin-bottom: 3px;
+}
+
+.LightgardenDateTime__week span {
+  color: var(--b3-theme-on-surface);
+  font-size: calc(var(--b3-font-size) - 3px);
+  opacity: 0.48;
+  text-align: center;
+}
+
+.LightgardenDateTime__grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 2px;
+}
+
+.LightgardenDateTime__day {
+  height: 32px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--b3-theme-on-background);
+  font-family: inherit;
+  font-size: calc(var(--b3-font-size) - 1px);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease, opacity 0.12s ease;
+}
+
+.LightgardenDateTime__day:hover {
+  background: var(--b3-list-hover);
+}
+
+.LightgardenDateTime__day--out {
+  opacity: 0.3;
+}
+
+.LightgardenDateTime__day--today {
+  border-color: color-mix(in srgb, var(--b3-theme-primary) 30%, transparent);
+  color: var(--b3-theme-primary);
+  font-weight: 500;
+}
+
+.LightgardenDateTime__day--on,
+.LightgardenDateTime__day--on:hover {
+  border-color: var(--b3-theme-primary);
+  background: var(--b3-theme-primary);
+  color: var(--b3-theme-primary-text, #fff);
+  font-weight: 600;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--b3-theme-primary) 12%, transparent);
+}
+
+.LightgardenDateTime__calFoot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid color-mix(in srgb, var(--b3-border-color) 62%, transparent);
+}
+
+.LightgardenDateTime__quick {
+  padding: 4px 7px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--b3-theme-on-surface);
+  font-family: inherit;
+  font-size: calc(var(--b3-font-size) - 2px);
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.LightgardenDateTime__quick:hover {
+  background: var(--b3-list-hover);
+  color: var(--b3-theme-on-background);
+}
+
+.LightgardenDateTime__quick--accent {
+  color: var(--b3-theme-primary);
+}
+
+.LightgardenDateTime__side {
+  flex: 0 0 106px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  padding-left: 10px;
+  border-left: 1px solid color-mix(in srgb, var(--b3-border-color) 62%, transparent);
+}
+
+.LightgardenDateTime__sideTitle {
+  margin-bottom: 8px;
+  font-size: calc(var(--b3-font-size) - 1px);
+  font-weight: 500;
+  text-align: center;
+}
+
+.LightgardenDateTime__clock {
+  flex: 1 1 auto;
+  min-height: 176px;
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  gap: 4px;
+}
+
+.LightgardenDateTime__timeCol {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  max-height: 210px;
+  overflow-y: auto;
+  padding: 2px;
+  border-radius: 9px;
+  background: var(--Lightgarden-inset-bg, color-mix(in srgb, var(--b3-border-color) 13%, var(--b3-theme-background)));
+  scrollbar-color: color-mix(in srgb, var(--b3-theme-on-surface) 24%, transparent) transparent;
+  scrollbar-width: thin;
+}
+
+.LightgardenDateTime__timeCol::-webkit-scrollbar {
+  width: 4px;
+}
+
+.LightgardenDateTime__timeCol::-webkit-scrollbar-thumb {
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--b3-theme-on-surface) 24%, transparent);
+}
+
+.LightgardenDateTime__timeBtn {
+  display: block;
+  width: 100%;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--b3-theme-on-background);
+  font-family: inherit;
+  font-size: calc(var(--b3-font-size) - 2px);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.LightgardenDateTime__timeBtn:hover {
+  background: var(--b3-list-hover);
+}
+
+.LightgardenDateTime__timeBtn--on,
+.LightgardenDateTime__timeBtn--on:hover {
+  background: var(--b3-theme-primary);
+  color: var(--b3-theme-primary-text, #fff);
+  font-weight: 600;
+}
+
+.LightgardenDateTime__colon {
+  align-self: center;
+  color: var(--b3-theme-on-surface);
+  font-size: calc(var(--b3-font-size) - 1px);
+  opacity: 0.5;
+}
+
+.LightgardenDateTime__sideHint {
+  margin-top: 6px;
+  color: var(--b3-theme-on-surface);
+  font-size: calc(var(--b3-font-size) - 4px);
+  opacity: 0.42;
+  text-align: center;
+  white-space: nowrap;
+}
+
+@keyframes LightgardenDateTimeIn {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (max-width: 560px) {
+  .LightgardenDateTime__summary {
+    flex-wrap: wrap;
+  }
+
+  .LightgardenDateTime__panel {
+    flex-direction: column;
+  }
+
+  .LightgardenDateTime__side {
+    flex: none;
+    width: 100%;
+    padding-top: 10px;
+    padding-left: 0;
+    border-top: 1px solid color-mix(in srgb, var(--b3-border-color) 62%, transparent);
+    border-left: none;
+  }
+
+  .LightgardenDateTime__clock {
+    flex: none;
+    height: 150px;
+    min-height: 150px;
+  }
+
+  .LightgardenDateTime__timeCol {
+    max-height: 150px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .LightgardenDateTime__pop {
+    animation: none;
+  }
 }
 
 /* ============================================================
@@ -2683,11 +3134,46 @@
   display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
+}
+
+/* 状态字(已接管《…》)在控件列里要能截断:文档标题一长,
+   不设上限会把这一整行顶得很宽,左边标题就被挤了 */
+.LightgardenSetItem[data-key="logDoc"] .LightgardenYml__impState {
+  max-width: 260px;
 }
 
 /* 博客根目录这类路径比较长,给它更宽的一档 */
 .LightgardenSetInput--wide {
   width: 300px;
+}
+
+/* 清风数据目录:输入框 + 检测,下面一行显示「当前读取的是哪个文件」 */
+.LightgardenQf {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.LightgardenQf .LightgardenSetText {
+  margin: 0;
+}
+
+.LightgardenQf__tip {
+  max-width: 420px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--b3-theme-on-surface);
+  opacity: 0.5;
+}
+
+.LightgardenQf__tip.is-on {
+  color: var(--b3-theme-primary);
+  opacity: 0.85;
 }
 
 /* —— 整块设置项(常驻属性列表)——
@@ -3006,74 +3492,238 @@
 }
 
 /* ============================================================
- * 平台工作台顶部的信息卡(博客园 / Hexo 各一张)
- * 观感与弹窗里那块「笔记属性」一致,只是值不可编辑 —— 只读回显当前配置
+ * 平台工作台顶部的概览卡
+ * Hexo 那张：左半边是配置(根目录 / 文章目录 / 图片来源 / 部署命令)，
+ * 右半边是会变的数据(已同步 / 本月新增 / 待同步 / 最近一次) + 同步率细条。
+ * 配置用 12.5px 的键值，数据用 19px 数字 —— 两种字号把「静态配置」和
+ * 「动态进度」分开，不用分割线也不吵。分栏用 flex-wrap：窗口窄了自动上下排。
  * ============================================================ */
 
-.LightgardenInfo {
+.LightgardenHexoCard {
   display: flex;
-  align-items: center;
-  gap: 14px;
+  flex-direction: column;
+  gap: 12px;
   padding: 14px 18px;
   border-radius: 10px;
   background: color-mix(in srgb, var(--b3-theme-surface, var(--b3-theme-background)) 50%, transparent);
 }
 
-.LightgardenInfo__avatar {
-  flex: none;
-  width: 40px;
-  height: 40px;
-  border-radius: 50%;
-  overflow: hidden;
-  background: color-mix(in srgb, var(--b3-border-color) 30%, transparent);
-}
-
-.LightgardenInfo__avatar img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-.LightgardenInfo__body {
-  flex: 1;
-  min-width: 0;
+.LightgardenHexoCard__head {
   display: flex;
-  flex-direction: column;
-  gap: 4px;
+  align-items: center;
+  gap: 10px;
 }
 
-.LightgardenInfo__title {
+.LightgardenHexoCard__title {
   font-size: 13px;
   font-weight: 600;
   color: var(--b3-theme-on-background);
 }
 
-.LightgardenInfo__row {
+/* 状态点：和博客园那张资料卡的「已连接」用同一种绿，两页看着是一套东西 */
+.LightgardenHexoCard__state {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--b3-theme-on-surface-light, var(--b3-theme-on-surface));
+}
+
+.LightgardenHexoCard__state i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.55;
+}
+
+.LightgardenHexoCard__state--on {
+  color: color-mix(in srgb, var(--Lightgarden-c1, #34c77b) 68%, var(--b3-theme-on-background));
+}
+
+.LightgardenHexoCard__state--on i {
+  opacity: 1;
+  background: var(--Lightgarden-c1, #34c77b);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--Lightgarden-c1, #34c77b) 16%, transparent);
+}
+
+.LightgardenHexoCard__spring {
+  flex: 1;
+}
+
+.LightgardenHexoCard__body {
+  display: flex;
+  align-items: flex-start;
+  gap: 22px;
+  flex-wrap: wrap;
+}
+
+/* ---- 左：配置回显 ---- */
+
+.LightgardenHexoCard__cfg {
+  flex: 1 1 240px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.LightgardenHexoCard__row {
   display: flex;
   gap: 10px;
   font-size: 12.5px;
-  line-height: 1.7;
+  line-height: 1.65;
 }
 
-.LightgardenInfo__key {
+.LightgardenHexoCard__k {
   flex: none;
-  width: 84px;
+  width: 72px;
   color: var(--b3-theme-on-surface);
-  opacity: 0.75;
+  opacity: 0.7;
 }
 
-.LightgardenInfo__val {
+.LightgardenHexoCard__v {
   flex: 1;
   min-width: 0;
   color: var(--b3-theme-on-background);
   word-break: break-all;
 }
 
-/* 还没配好 / 还没连接的那几行淡下去,一眼看出缺什么 */
-.LightgardenInfo__val--off {
+/* 还没配好的那几行淡下去，一眼看出缺什么 */
+.LightgardenHexoCard__v--off {
   color: var(--b3-theme-on-surface);
   opacity: 0.5;
+}
+
+/* ---- 右：数据 ---- */
+
+.LightgardenHexoCard__data {
+  flex: 1 1 300px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-left: 22px;
+  border-left: 1px solid color-mix(in srgb, var(--b3-border-color) 55%, transparent);
+}
+
+.LightgardenHexoCard__stats {
+  display: flex;
+}
+
+.LightgardenHexoCard__stat {
+  flex: 1;
+  min-width: 0;
+  padding: 0 12px;
+  border-left: 1px solid color-mix(in srgb, var(--b3-border-color) 40%, transparent);
+}
+
+.LightgardenHexoCard__stat:first-child {
+  padding-left: 0;
+  border-left: 0;
+}
+
+.LightgardenHexoCard__stat:last-child {
+  padding-right: 0;
+}
+
+.LightgardenHexoCard__num {
+  font-size: 19px;
+  font-weight: 600;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+  color: var(--b3-theme-on-background);
+}
+
+/* 最近一次是时间文本，不是数量 —— 字号降下来，免得跟 19px 数字抢眼睛 */
+.LightgardenHexoCard__num--text {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+/* 有待同步的才上色，为 0 时保持素净 */
+.LightgardenHexoCard__num--accent {
+  color: var(--Lightgarden-c4, #f0924a);
+}
+
+.LightgardenHexoCard__label {
+  margin-top: 1px;
+  font-size: 11.5px;
+  color: var(--b3-theme-on-surface);
+  opacity: 0.7;
+}
+
+/* 同步率细条：4px 圆角条，用「已同步」的绿，和状态点同一个色 */
+.LightgardenHexoCard__barRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.LightgardenHexoCard__bar {
+  flex: 1;
+  min-width: 0;
+  height: 4px;
+  border-radius: 99px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--b3-border-color) 60%, transparent);
+}
+
+.LightgardenHexoCard__bar > i {
+  display: block;
+  height: 100%;
+  border-radius: 99px;
+  background: var(--Lightgarden-c1, #34c77b);
+  transition: width 0.3s ease;
+}
+
+.LightgardenHexoCard__barText {
+  flex: none;
+  font-size: 11.5px;
+  color: var(--b3-theme-on-surface);
+  opacity: 0.7;
+}
+
+/* 近 7 天的节奏柱：柱高按当天篇数等比，最高那根占满 16px。
+   没有发布的那天留一颗 3px 底点 —— 一条全空的线看不出是「没发」还是「坏了」 */
+.LightgardenHexoCard__week {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.LightgardenHexoCard__weekLabel {
+  flex: none;
+  font-size: 11.5px;
+  line-height: 16px;
+  color: var(--b3-theme-on-surface);
+  opacity: 0.7;
+}
+
+.LightgardenHexoCard__bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 16px;
+}
+
+.LightgardenHexoCard__bars > i {
+  display: block;
+  width: 9px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--b3-border-color) 70%, transparent);
+}
+
+.LightgardenHexoCard__bars > i.is-on {
+  background: color-mix(in srgb, var(--Lightgarden-c1, #34c77b) 65%, transparent);
+}
+
+.LightgardenHexoCard__weekSum {
+  flex: none;
+  margin-left: auto;
+  font-size: 11.5px;
+  color: var(--b3-theme-on-surface);
+  opacity: 0.7;
 }
 
 /* ============================================================
@@ -3466,6 +4116,59 @@
 /* 行尾要放下「封面按钮 + ···」两枚,右边多留一截 */
 .LightgardenMeta__row--cover {
   padding-right: 60px;
+}
+
+/* 文档有题头图时,行尾还要再放下一枚「用题头图」胶囊(在封面按钮左边),
+   行右侧多留一截,免得它压到 cover 的输入框 */
+.LightgardenMeta__row--coverTitle {
+  padding-right: 154px;
+}
+
+/* 「用题头图」:小胶囊按钮,点一下把文档题头图传上去并填进 cover。
+   位置在封面按钮左边(right: 58px);上传中转圈时收成和封面按钮一样大的方块 */
+.LightgardenMeta__titleCover {
+  position: absolute;
+  right: 58px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid color-mix(in srgb, var(--b3-theme-primary) 35%, transparent);
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--b3-theme-primary) 8%, transparent);
+  color: var(--b3-theme-primary);
+  font-family: inherit;
+  font-size: calc(var(--b3-font-size) - 3px);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.LightgardenMeta__titleCover:hover {
+  border-color: color-mix(in srgb, var(--b3-theme-primary) 60%, transparent);
+  background: color-mix(in srgb, var(--b3-theme-primary) 16%, transparent);
+}
+
+.LightgardenMeta__titleCover:disabled {
+  cursor: default;
+  opacity: 0.8;
+}
+
+.LightgardenMeta__titleCover .LightgardenIcon {
+  width: 12px;
+  height: 12px;
+  flex: none;
+}
+
+/* 上传中:文字先收起来,只留一枚转圈 */
+.LightgardenMeta__titleCover--busy {
+  width: 22px;
+  padding: 0;
+  justify-content: center;
 }
 
 .LightgardenMeta__cover {
@@ -4100,13 +4803,16 @@
  * ============================================================ */
 
 /* 这一页要「输入区钉住、只有列表滚」：
-   外壳不滚（:has 命中本视图），高度撑满，滚动条交给列表并把它藏起来 */
-.LightgardenMain:has(.LightgardenYml) {
+   外壳不滚（:has 命中本视图），高度撑满，滚动条交给列表并把它藏起来。
+   日志页（.LightgardenTl）用的是同一套骨架，一起挂上 */
+.LightgardenMain:has(.LightgardenYml),
+.LightgardenMain:has(.LightgardenTl) {
   padding: 20px 30px 16px;
   overflow: hidden;
 }
 
-.LightgardenYml {
+.LightgardenYml,
+.LightgardenTl {
   height: 100%;
   min-height: 0;
   gap: 12px;
@@ -5061,40 +5767,124 @@
   width: 100%;
 }
 
-/* 「⋯」弹层：自己画的，样式照思源菜单（圆角白卡 + 行 + 分隔线） */
-/* 参数照轻语 .north-breeze-note-menu-dropdown：6px 圆角、5px 上下内边距、
-   行 5px 12px、字号 12.5 —— z-index 要给到 99999，低了会被页面内容压住 */
+/* 「修改内容」多行编辑器：更宽的弹窗 + 字数/行数 + 快捷保存提示 */
+.LightgardenModal--editor {
+  width: min(620px, 100%);
+  max-height: min(88vh, 780px);
+}
+
+.LightgardenModal--editor .LightgardenModal__head {
+  padding: 14px 18px;
+}
+
+.LightgardenModal--editor .LightgardenModal__body {
+  padding: 16px 18px;
+}
+
+.LightgardenModal--editor .LightgardenModal__foot {
+  padding: 12px 18px;
+}
+
+.LightgardenYml__prompt--editor {
+  gap: 0;
+}
+
+.LightgardenYml__editorHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.LightgardenYml__editorLabel {
+  color: var(--b3-theme-on-surface);
+  font-size: calc(var(--b3-font-size) - 2px);
+  font-weight: 500;
+  letter-spacing: 0.2px;
+}
+
+.LightgardenYml__editorMeta {
+  flex: none;
+  color: var(--b3-theme-on-surface);
+  font-size: calc(var(--b3-font-size) - 3px);
+  font-variant-numeric: tabular-nums;
+  opacity: 0.55;
+}
+
+.LightgardenYml__prompt--editor .LightgardenTextarea {
+  width: 100%;
+  min-height: 220px;
+  max-height: 48vh;
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: var(--b3-theme-background);
+  font-size: calc(var(--b3-font-size) + 0.5px);
+  line-height: 1.8;
+  caret-color: var(--b3-theme-primary);
+  resize: vertical;
+}
+
+.LightgardenYml__prompt--editor .LightgardenTextarea::placeholder {
+  color: var(--b3-theme-on-surface);
+  opacity: 0.45;
+}
+
+.LightgardenYml__editorFoot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 8px;
+  color: var(--b3-theme-on-surface);
+  font-size: calc(var(--b3-font-size) - 3px);
+  opacity: 0.55;
+}
+
+.LightgardenYml__editorKeys {
+  flex: none;
+  padding: 2px 6px;
+  border: 1px solid color-mix(in srgb, var(--b3-border-color) 70%, transparent);
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--b3-border-color) 10%, var(--b3-theme-background));
+  font-family: Consolas, monospace;
+  font-size: calc(var(--b3-font-size) - 4px);
+  white-space: nowrap;
+}
+
+/* 「⋯」弹层：插件自己的圆角卡片菜单 */
 .LightgardenYml__menu {
   position: fixed;
   z-index: 99999;
-  min-width: 152px;
-  padding: 5px 0;
-  border: 1px solid color-mix(in srgb, var(--b3-border-color) 40%, transparent);
-  border-radius: 6px;
+  min-width: 168px;
+  padding: 6px;
+  border: 1px solid color-mix(in srgb, var(--b3-border-color) 62%, transparent);
+  border-radius: 10px;
   background: var(--b3-theme-surface, var(--b3-theme-background));
-  box-shadow: var(--b3-dialog-shadow, 0 10px 28px rgba(0, 0, 0, 0.16));
+  box-shadow: 0 12px 32px color-mix(in srgb, #000 24%, transparent),
+    0 1px 2px color-mix(in srgb, #000 12%, transparent);
+  animation: LightgardenYmlMenuIn 0.12s ease-out;
 }
 
 .LightgardenYml__menuRow {
   display: flex;
   align-items: center;
-  gap: 8px;
-  /* button 默认按内容收缩，悬停底色就只盖住字 ——
-     显式给满宽（减掉两侧 4px 内缩），才是整行高亮 */
-  width: calc(100% - 8px);
+  gap: 9px;
+  width: 100%;
   box-sizing: border-box;
-  margin: 0 4px;
-  padding: 5px 12px;
+  margin: 0;
+  padding: 7px 10px;
   border: none;
-  border-radius: 4px;
+  border-radius: 7px;
   background: transparent;
   color: var(--b3-theme-on-background);
   font-family: inherit;
-  font-size: 12.5px;
+  font-size: calc(var(--b3-font-size) - 1px);
   line-height: 1.4;
   text-align: left;
   cursor: pointer;
-  transition: background-color 0.15s ease;
+  user-select: none;
+  transition: background-color 0.12s ease, color 0.12s ease;
 }
 
 .LightgardenYml__menuRow:hover {
@@ -5107,9 +5897,14 @@
 
 .LightgardenYml__menuRow svg {
   flex: none;
-  width: 16px;
-  height: 16px;
-  opacity: 0.8;
+  width: 17px;
+  height: 17px;
+  opacity: 0.72;
+  transition: opacity 0.12s ease;
+}
+
+.LightgardenYml__menuRow:hover svg {
+  opacity: 1;
 }
 
 .LightgardenYml__menuRow--danger,
@@ -5117,10 +5912,31 @@
   color: var(--b3-theme-error, #e25563);
 }
 
+.LightgardenYml__menuRow--danger:hover {
+  background: color-mix(in srgb, var(--b3-theme-error, #e25563) 10%, transparent);
+}
+
 .LightgardenYml__menuSep {
   height: 1px;
-  margin: 4px 8px;
-  background: color-mix(in srgb, var(--b3-border-color) 85%, transparent);
+  margin: 5px 8px;
+  background: color-mix(in srgb, var(--b3-border-color) 68%, transparent);
+}
+
+@keyframes LightgardenYmlMenuIn {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .LightgardenYml__menu {
+    animation: none;
+  }
 }
 
 /* 发布弹窗：比常规弹窗宽一档、日志区给足高度 —— 部署输出一行行滚，太窄看不清 */
@@ -5149,3 +5965,643 @@
   font-size: 12px;
   line-height: 1.75;
 }
+
+/* ============================================================
+ * 日志 · 博客页面里的 timeline
+ *   卡片和输入区直接复用碎碎念那一套（LightgardenYml__*），
+ *   这里只补时间线自己那几笔：日期后的时分、设置页的扫描列表、示例代码块
+ * ============================================================ */
+
+/* 卡片头上的「日期 时间」：日期实、时分淡一档 */
+.LightgardenTl__hm {
+  margin-left: 3px;
+  opacity: 0.55;
+}
+
+/* 「这份文档里没有 timeline 标签」那张卡里的写法示例。
+   右上角挂一个「复制」，直接拿走贴进文档，不用手抄 */
+.LightgardenTl__snippetBox {
+  position: relative;
+  margin: 10px 0 2px;
+}
+
+.LightgardenTl__snippet {
+  margin: 0;
+  /* 右边留出复制按钮的位置，内容再长也不会钻到按钮底下 */
+  padding: 10px 78px 10px 12px;
+  border-radius: 8px;
+  background: var(--Lightgarden-inset-bg);
+  color: var(--b3-theme-on-background);
+  font-family: Consolas, monospace;
+  font-size: 11.5px;
+  line-height: 1.75;
+  white-space: pre-wrap;
+  word-break: break-all;
+  opacity: 0.75;
+}
+
+.LightgardenTl__copy {
+  position: absolute;
+  /* 必须显式给 z-index：下面那个 pre 带 opacity(<1) 会自成一层，
+     两个都是定位/分层元素时按文档顺序画，按钮在前面就会被 pre 整个盖住 ——
+     表现为「按钮看得见但点不到」 */
+  z-index: 2;
+  top: 7px;
+  right: 7px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border: 1px solid var(--b3-border-color);
+  border-radius: 6px;
+  background: var(--b3-theme-surface, var(--b3-theme-background));
+  color: var(--b3-theme-on-surface);
+  font-family: inherit;
+  font-size: 11.5px;
+  line-height: 1.5;
+  cursor: pointer;
+  opacity: 0.7;
+  transition: opacity 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.LightgardenTl__copy:hover {
+  opacity: 1;
+  color: var(--b3-theme-primary);
+  border-color: var(--b3-theme-primary);
+}
+
+.LightgardenTl__copy svg {
+  width: 12px;
+  height: 12px;
+}
+
+/* ---------- 时间轴：顶部切换条 ---------- */
+
+/* 输入区和卡片区是分开的两块，工具栏只占自己那一行；
+   文档多了就换行，不横向滚（横向滚在窄面板里很难点） */
+.LightgardenTl__bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* 没有文档时这两块是空的，别让 gap 白白撑出一截 */
+.LightgardenTl > [data-role="tl-bar"]:empty,
+.LightgardenTl > [data-role="tl-compose"]:empty {
+  display: none;
+}
+
+.LightgardenTl__tab {
+  max-width: 200px;
+  padding: 4px 12px;
+  border: 1px solid var(--b3-border-color);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--b3-theme-on-surface);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 20px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  transition: color 0.15s ease, background 0.15s ease, border-color 0.15s ease;
+}
+
+.LightgardenTl__tab:hover {
+  color: var(--b3-theme-on-background);
+  border-color: color-mix(in srgb, var(--b3-theme-primary) 42%, var(--b3-border-color));
+}
+
+.LightgardenTl__tab--on {
+  border-color: color-mix(in srgb, var(--b3-theme-primary) 55%, transparent);
+  background: color-mix(in srgb, var(--b3-theme-primary) 12%, transparent);
+  color: var(--b3-theme-primary);
+  font-weight: 500;
+}
+
+.LightgardenTl__tabAdd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px dashed var(--b3-border-color);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--b3-theme-on-surface);
+  opacity: 0.6;
+  cursor: pointer;
+  transition: color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+}
+
+.LightgardenTl__tabAdd:hover {
+  opacity: 1;
+  color: var(--b3-theme-primary);
+  border-color: var(--b3-theme-primary);
+}
+
+.LightgardenTl__tabAdd svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* ---------- 时间轴：设置页的文档列表 ---------- */
+
+.LightgardenTl__docs {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.LightgardenTl__doc {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 1px solid var(--Lightgarden-card-border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--b3-theme-background) 55%, transparent);
+}
+
+/* 当前正在编辑的那篇：主题色描边 + 淡淡一层底色，不靠加粗抢眼 */
+.LightgardenTl__doc--on {
+  border-color: color-mix(in srgb, var(--b3-theme-primary) 45%, transparent);
+  background: color-mix(in srgb, var(--b3-theme-primary) 8%, transparent);
+}
+
+.LightgardenTl__docName {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+  color: var(--b3-theme-on-background);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.LightgardenTl__docMeta {
+  flex: none;
+  font-size: 11px;
+  color: var(--b3-theme-primary);
+  opacity: 0.9;
+}
+
+.LightgardenTl__docDel {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--b3-theme-on-surface);
+  opacity: 0.45;
+  cursor: pointer;
+  transition: opacity 0.15s ease, color 0.15s ease, background 0.15s ease;
+}
+
+.LightgardenTl__docDel:hover {
+  opacity: 1;
+  color: var(--b3-theme-error, #e25563);
+  background: color-mix(in srgb, var(--b3-theme-error, #e25563) 12%, transparent);
+}
+
+.LightgardenTl__docDel svg {
+  width: 11px;
+  height: 11px;
+}
+
+.LightgardenTl__docEmpty {
+  padding: 10px 12px;
+  border: 1px dashed var(--b3-border-color);
+  border-radius: 8px;
+  font-size: 12px;
+  color: var(--b3-theme-on-surface);
+  opacity: 0.55;
+  text-align: center;
+}
+
+.LightgardenTl__docAdd {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 12px;
+  border: 1px dashed var(--b3-border-color);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--b3-theme-on-surface);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition: color 0.15s ease, border-color 0.15s ease;
+}
+
+.LightgardenTl__docAdd:hover {
+  color: var(--b3-theme-primary);
+  border-color: var(--b3-theme-primary);
+}
+
+.LightgardenTl__docAdd svg {
+  width: 13px;
+  height: 13px;
+}
+
+/* ---------- 时间轴：条目正文里贴的图 ---------- */
+
+/* 卡片里写 ![](地址) 会真的显示成图：整宽、等比，不撑破卡片 */
+.LightgardenTl__imgWrap {
+  display: block;
+  margin: 8px 0 2px;
+}
+
+.LightgardenTl__imgWrap img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--b3-border-color) 20%, transparent);
+}
+
+/* 加载失败不留破图，换成一块说明 */
+.LightgardenTl__imgWrap--bad img {
+  display: none;
+}
+
+.LightgardenTl__imgWrap--bad::before {
+  content: "图片加载失败";
+  display: block;
+  padding: 12px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--b3-border-color) 18%, transparent);
+  color: var(--b3-theme-on-surface);
+  font-size: 12px;
+  text-align: center;
+  opacity: 0.7;
+}
+
+/* ---------- 博客数据：从清风视图添加 ---------- */
+
+/* 弹窗：顶部统计 + 全选 / 清空，下面是一列可滚动的记录 */
+.LightgardenYml__qfHead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-bottom: 8px;
+}
+
+.LightgardenYml__qfHint {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--b3-theme-on-surface);
+  opacity: 0.65;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.LightgardenYml__qfTools {
+  display: flex;
+  gap: 6px;
+  flex: none;
+}
+
+.LightgardenYml__qfTool {
+  padding: 3px 10px;
+  border: 1px solid color-mix(in srgb, var(--b3-border-color) 70%, transparent);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--b3-theme-on-surface);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+
+.LightgardenYml__qfTool:hover {
+  border-color: var(--b3-theme-primary);
+  color: var(--b3-theme-primary);
+}
+
+.LightgardenYml__qfRule {
+  margin-bottom: 8px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--b3-theme-on-surface);
+  opacity: 0.55;
+}
+
+.LightgardenYml__qfList {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 52vh;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.LightgardenYml__qfRow {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+
+.LightgardenYml__qfRow:hover {
+  background: var(--b3-list-hover);
+}
+
+.LightgardenYml__qfRow input {
+  margin-top: 3px;
+  accent-color: var(--b3-theme-primary);
+  flex: none;
+}
+
+.LightgardenYml__qfRow--done {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.LightgardenYml__qfRow--done:hover {
+  background: transparent;
+}
+
+.LightgardenYml__qfBody {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+
+.LightgardenYml__qfTop {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--b3-theme-on-surface);
+  opacity: 0.65;
+}
+
+.LightgardenYml__qfText {
+  font-size: calc(var(--b3-font-size) - 1px);
+  line-height: 1.6;
+  color: var(--b3-theme-on-surface);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.LightgardenYml__qfMeta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* 屏蔽标签弹窗里每个标签右边的出现次数 */
+.LightgardenYml__qfCount {
+  margin-left: auto;
+  padding-left: 10px;
+  font-size: 11px;
+  color: var(--b3-theme-on-surface);
+  opacity: 0.45;
+  font-variant-numeric: tabular-nums;
+}
+
+.LightgardenYml__qfBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10px;
+  line-height: 16px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--b3-border-color) 32%, transparent);
+  color: var(--b3-theme-on-surface);
+  opacity: 0.8;
+}
+
+.LightgardenYml__qfBadge--on {
+  background: color-mix(in srgb, var(--b3-theme-primary) 16%, transparent);
+  color: var(--b3-theme-primary);
+  opacity: 1;
+}
+
+.LightgardenYml__qfBadge svg {
+  width: 10px;
+  height: 10px;
+}
+
+.LightgardenYml__qfEmpty {
+  padding: 26px 12px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--b3-theme-on-surface);
+  opacity: 0.6;
+}
+
+/* ---------- 碎碎念 / 时间轴：搜索条 ---------- */
+
+.LightgardenViewSearch {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  margin: 0;
+  padding: 5px 10px;
+  border: 1px solid color-mix(in srgb, var(--b3-border-color) 70%, transparent);
+  border-radius: 8px;
+  background: var(--b3-theme-background);
+  transition: border-color 0.15s ease;
+}
+
+.LightgardenViewSearch:focus-within {
+  border-color: var(--b3-theme-primary);
+}
+
+/* 没数据 / 还没读出来时占位节点是空的，整条收起来 */
+.LightgardenViewSearch:empty {
+  display: none;
+}
+
+.LightgardenViewSearch__icon {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  opacity: 0.45;
+}
+
+.LightgardenViewSearch__icon svg {
+  width: 14px;
+  height: 14px;
+}
+
+.LightgardenViewSearch__input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 24px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--b3-theme-on-surface);
+  font-family: inherit;
+  font-size: 13px;
+  outline: none;
+}
+
+.LightgardenViewSearch__input::placeholder {
+  color: var(--b3-theme-on-surface);
+  opacity: 0.4;
+}
+
+.LightgardenViewSearch__clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--b3-theme-on-surface);
+  opacity: 0.5;
+  cursor: pointer;
+  transition: opacity 0.15s ease, background 0.15s ease;
+}
+
+.LightgardenViewSearch__clear:hover {
+  opacity: 1;
+  background: var(--b3-list-hover);
+}
+
+.LightgardenViewSearch__clear svg {
+  width: 12px;
+  height: 12px;
+}
+
+/* 输入框空着时把 × 藏起来（不用重画 DOM，焦点不会丢） */
+.LightgardenViewSearch__input:placeholder-shown + .LightgardenViewSearch__clear {
+  visibility: hidden;
+}
+
+/* ---------- 时间轴：从清风添加时顶部的标签筛选 ---------- */
+
+.LightgardenTlQf__tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 92px;
+  overflow-y: auto;
+  margin-bottom: 10px;
+}
+
+.LightgardenTlQf__tag {
+  padding: 3px 10px;
+  border: 1px solid color-mix(in srgb, var(--b3-border-color) 70%, transparent);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--b3-theme-on-surface);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+}
+
+.LightgardenTlQf__tag:hover {
+  border-color: color-mix(in srgb, var(--b3-theme-primary) 55%, transparent);
+}
+
+.LightgardenTlQf__tag.is-on {
+  border-color: var(--b3-theme-primary);
+  background: color-mix(in srgb, var(--b3-theme-primary) 14%, transparent);
+  color: var(--b3-theme-primary);
+}
+
+/* 已绑定标签的提示行（弹窗顶部） */
+.LightgardenTlQf__bound {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.LightgardenTlQf__boundHint {
+  font-size: 11px;
+  color: var(--b3-theme-on-surface);
+  opacity: 0.55;
+}
+
+/* ---------- 时间轴设置：每篇文档绑定的清风标签 ---------- */
+
+.LightgardenTl__docTags {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 320px;
+  overflow: hidden;
+}
+
+.LightgardenTl__docTag {
+  flex: none;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--b3-theme-primary);
+  opacity: 0.85;
+  white-space: nowrap;
+}
+
+.LightgardenTl__docTagBtn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 8px;
+  border: 1px solid color-mix(in srgb, var(--b3-border-color) 70%, transparent);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--b3-theme-on-surface);
+  font-family: inherit;
+  font-size: 11px;
+  line-height: 16px;
+  cursor: pointer;
+  opacity: 0.7;
+  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease, opacity 0.15s ease;
+}
+
+.LightgardenTl__docTagBtn:hover {
+  opacity: 1;
+  border-color: color-mix(in srgb, var(--b3-theme-primary) 55%, transparent);
+}
+
+.LightgardenTl__docTagBtn.is-on {
+  opacity: 1;
+  border-color: color-mix(in srgb, var(--b3-theme-primary) 55%, transparent);
+  background: color-mix(in srgb, var(--b3-theme-primary) 12%, transparent);
+  color: var(--b3-theme-primary);
+}
+
+.LightgardenTl__docTagBtn svg {
+  width: 11px;
+  height: 11px;
+}
+
+
